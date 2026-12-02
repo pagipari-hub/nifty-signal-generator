@@ -55,7 +55,7 @@ def make_stream(**overrides):
         on_tick=ticks.append,
         on_error=lambda ws, error: errors.append(error),
         websocket_factory=factory,
-        sleep=lambda delay: None,
+        sleep=lambda delay: None,\n        max_reconnect_attempts=0,
     )
     options.update(overrides)
     stream = AngelOneMarketStream(**options)
