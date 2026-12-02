@@ -1,7 +1,7 @@
 smartapi-python==1.5.5
 pyotp==2.10.0
 logzero
-websocket-client
+websocket-client==1.8.0
 requests
 pandas
 gspread
