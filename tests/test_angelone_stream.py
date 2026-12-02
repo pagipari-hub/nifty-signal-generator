@@ -214,3 +214,49 @@ def test_pinned_smartapi_sdk_uses_websocket_client_pong_callback():
     stream._client._on_pong(stream._client, b"")
     assert stream.heartbeat_pong_count == 1
     assert stream._last_heartbeat_monotonic == 115.0
+
+
+def test_heartbeat_timeout_enters_bounded_reconnect_and_replays_subscriptions():
+    now = [100.0]
+    stream, _, clients, _ = make_stream(
+        monotonic=lambda: now[0],
+        heartbeat_timeout_seconds=20,
+        heartbeat_check_interval_seconds=1,
+        max_reconnect_attempts=1,
+    )
+
+    def lose_heartbeat_then_recover(client):
+        if client.connect_calls == 1:
+            now[0] = 121.0
+            assert stream._check_heartbeat()
+        else:
+            stream.close()
+
+    stream._client.connect_hook = lose_heartbeat_then_recover
+    stream.connect()
+
+    assert clients[0].connect_calls == 2
+    assert stream.heartbeat_timeout_count == 1
+    assert stream.reconnect_count == 1
+    assert len(clients[0].subscriptions) == 2
+
+
+def test_pinned_sdk_connect_passes_wrapper_pong_callback_to_websocket_app(monkeypatch):
+    from SmartApi import smartWebSocketV2
+
+    captured = {}
+
+    class FakeWebSocketApp:
+        def __init__(self, *args, **kwargs):
+            captured.update(kwargs)
+
+        def run_forever(self, **kwargs):
+            captured["run_forever"] = kwargs
+
+    monkeypatch.setattr(smartWebSocketV2.websocket, "WebSocketApp", FakeWebSocketApp)
+    stream, _, _, _ = make_stream(websocket_factory=smartWebSocketV2.SmartWebSocketV2)
+
+    stream._client.connect()
+
+    assert captured["on_pong"] == stream._handle_transport_pong
+    assert captured["run_forever"]["ping_interval"] == stream._client.HEART_BEAT_INTERVAL
