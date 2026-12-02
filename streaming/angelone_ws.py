@@ -138,6 +138,8 @@ class AngelOneMarketStream:
         self._heartbeat_thread: threading.Thread | None = None
         self._heartbeat_stop = threading.Event()
         self.heartbeat_timeout_count = 0
+        self.heartbeat_pong_count = 0
+        self.connection_open_count = 0
         self._sleep = sleep
         self._monotonic = monotonic
         self._jitter = jitter or (lambda upper: 0.0)
@@ -197,6 +199,7 @@ class AngelOneMarketStream:
                 self._correlation_id, self.SNAP_QUOTE_MODE, self._token_list
             )
             self._connected = True
+            self.connection_open_count += 1
             self._last_error = None
             self._last_heartbeat_monotonic = self._monotonic()
         except Exception as exc:
@@ -207,6 +210,7 @@ class AngelOneMarketStream:
 
     def _handle_control_message(self, wsapp, message: dict) -> None:
         if message.get("subscription_mode") == 0:
+            self.heartbeat_pong_count += 1
             self._last_heartbeat_monotonic = self._monotonic()
 
     def _check_heartbeat(self) -> bool:
