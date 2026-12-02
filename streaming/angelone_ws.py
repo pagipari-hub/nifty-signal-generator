@@ -150,10 +150,11 @@ class AngelOneMarketStream:
         self.reconnect_count = 0
         self._client.on_open = self._handle_open
         self._client.on_data = self._handle_data
-        # SmartWebSocketV2 exposes decoded Angel One control packets through
-        # this callback. A mode-0 packet is the protocol-level pong; ordinary
-        # market ticks are deliberately not treated as heartbeat evidence.
-        self._client.on_control_message = self._handle_control_message
+        # SmartWebSocketV2 passes websocket-client's transport-level pong
+        # callback into WebSocketApp.run_forever(). Override the SDK callback
+        # so ANY received WebSocket pong refreshes our watchdog; decoded
+        # market-data packets are not heartbeat evidence.
+        self._client._on_pong = self._handle_transport_pong
         self._client.on_error = self._handle_error
         self._client.on_close = self._handle_close
 
@@ -208,10 +209,9 @@ class AngelOneMarketStream:
             self._report_error(wsapp, exc)
             raise
 
-    def _handle_control_message(self, wsapp, message: dict) -> None:
-        if message.get("subscription_mode") == 0:
-            self.heartbeat_pong_count += 1
-            self._last_heartbeat_monotonic = self._monotonic()
+    def _handle_transport_pong(self, wsapp, payload) -> None:
+        self.heartbeat_pong_count += 1
+        self._last_heartbeat_monotonic = self._monotonic()
 
     def _check_heartbeat(self) -> bool:
         """Close a connected socket when protocol pong packets stop arriving."""
