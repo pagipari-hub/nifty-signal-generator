@@ -14,15 +14,15 @@ feature/angelone-streaming-options-platform
 
 - Recorded the Angel One-only target broker boundary and staged migration gates.
 - Added a broker-neutral order-intent contract and deterministic paper execution gateway.
-- Added a thin Angel One SmartAPI WebSocket V2 adapter with grouped/deduplicated token subscriptions and callback forwarding.
-- Added focused tests for streaming subscription formatting and paper-order safety.
+- Added Angel One SmartAPI WebSocket V2 adapter with grouped/deduplicated subscriptions, bounded reconnect supervisor, capped exponential backoff, subscription replay, tick freshness tracking, and bounded tick-buffer backpressure accounting.
+- Added tests for WebSocket reconnect/re-subscribe, retry bounds/backoff, stale tick detection, bounded-buffer overflow, subscription formatting, and paper-order safety.
 - Added a push/PR GitHub Actions unit-test workflow and isolated development test requirements.
 - Added fail-closed placeholder for Angel One live execution. It cannot place an order in this phase.
 - Added unit tests for idempotent paper submission, order validation, disabled live mode, and kill-switch blocking.
 
 ## Not yet implemented
 
-- Production WebSocket lifecycle hardening: bounded reconnect policy, heartbeat/data-staleness monitoring, subscription resync verification, and event-queue backpressure. The SDK socket adapter is only the first layer.
+- WebSocket lifecycle hardening: bounded reconnect supervisor with capped exponential backoff, SDK retry disabled to avoid competing retry loops, subscription replay on every successful open, monotonic tick-freshness monitoring, and a bounded tick buffer that rejects/counts overflow. Heartbeat transport ping/pong is provided by SmartWebSocketV2/websocket-client; application-level heartbeat timeout supervision and a live broker soak test remain outstanding.
 - Runtime instrument-master universe for individual-stock F&O.
 - Option-chain/OI/IV/Greeks analytics and normalized event bus.
 - Angel One paper/live order lifecycle parity for entry, exit, spread management, modifications/cancellations, and broker order/trade/position reconciliation.
