@@ -200,3 +200,21 @@ def test_protocol_pong_keeps_quiet_instrument_connection_healthy():
     assert not stream._check_heartbeat()
     assert stream.heartbeat_timeout_count == 0
     assert not clients[0].closed
+
+def test_pinned_smartapi_sdk_exposes_protocol_pong_callback_contract():
+    from SmartApi.smartWebSocketV2 import SmartWebSocketV2
+
+    client = SmartWebSocketV2(
+        "jwt", "api-key", "client-code", "feed-token", max_retry_attempt=0
+    )
+    observed = []
+    pong_calls = []
+    client.on_control_message = lambda ws, message: observed.append(message)
+    client._on_pong = lambda ws, payload: pong_calls.append(payload)
+    client.wsapp = object()
+
+    control_packet = {"subscription_mode": 0}
+    client._handle_control_message(control_packet)
+
+    assert pong_calls == ["pong"]
+    assert observed == [control_packet]
