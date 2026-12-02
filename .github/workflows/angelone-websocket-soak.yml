@@ -1,0 +1,62 @@
+name: Angel One WebSocket market soak (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      subscriptions_json:
+        description: 'Current tokens, e.g. [{"exchange_type":1,"token":"26000","symbol":"NIFTY"},{"exchange_type":2,"token":"<current-F&O-token>","symbol":"<current-F&O-symbol>"}]'
+        required: true
+        type: string
+      duration_seconds:
+        description: "Soak duration (default 90 minutes)"
+        required: true
+        default: "5400"
+        type: string
+      max_reconnects:
+        description: "Maximum reconnect attempts"
+        required: true
+        default: "5"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  market-data-soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      TZ: Asia/Kolkata
+      ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
+      ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
+      ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD }}
+      ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+      ANGEL_WS_SUBSCRIPTIONS: ${{ inputs.subscriptions_json }}
+      ANGEL_WS_SOAK_SECONDS: ${{ inputs.duration_seconds }}
+      ANGEL_WS_MAX_RECONNECTS: ${{ inputs.max_reconnects }}
+      ANGEL_WS_SOAK_REPORT: angelone_ws_soak_report.json
+    steps:
+      - name: Check out feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/angelone-streaming-options-platform
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run market-data-only WebSocket soak
+        run: python -m scripts.angelone_ws_soak
+
+      - name: Upload sanitized soak report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: angelone-websocket-soak-report
+          path: angelone_ws_soak_report.json
+          if-no-files-found: ignore
+          retention-days: 14
