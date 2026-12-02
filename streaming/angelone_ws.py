@@ -81,6 +81,8 @@ class AngelOneMarketStream:
         reconnect_multiplier: float = 2.0,
         jitter_fraction: float = 0.0,
         max_tick_age_seconds: float = 15.0,
+        heartbeat_timeout_seconds: float = 35.0,
+        heartbeat_check_interval_seconds: float = 1.0,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
         jitter: Callable[[float], float] | None = None,
@@ -104,6 +106,10 @@ class AngelOneMarketStream:
             raise ValueError("reconnect delays must be non-negative and multiplier >= 1")
         if max_tick_age_seconds <= 0:
             raise ValueError("max_tick_age_seconds must be positive")
+        if heartbeat_timeout_seconds <= 0 or heartbeat_check_interval_seconds <= 0:
+            raise ValueError("heartbeat timeout and check interval must be positive")
+        if heartbeat_check_interval_seconds >= heartbeat_timeout_seconds:
+            raise ValueError("heartbeat check interval must be shorter than timeout")
         if not 0 <= jitter_fraction <= 1:
             raise ValueError("jitter_fraction must be between 0 and 1")
 
@@ -126,6 +132,12 @@ class AngelOneMarketStream:
         self._reconnect_multiplier = reconnect_multiplier
         self._jitter_fraction = jitter_fraction
         self._max_tick_age_seconds = max_tick_age_seconds
+        self._heartbeat_timeout_seconds = heartbeat_timeout_seconds
+        self._heartbeat_check_interval_seconds = heartbeat_check_interval_seconds
+        self._last_heartbeat_monotonic: float | None = None
+        self._heartbeat_thread: threading.Thread | None = None
+        self._heartbeat_stop = threading.Event()
+        self.heartbeat_timeout_count = 0
         self._sleep = sleep
         self._monotonic = monotonic
         self._jitter = jitter or (lambda upper: 0.0)
@@ -136,6 +148,10 @@ class AngelOneMarketStream:
         self.reconnect_count = 0
         self._client.on_open = self._handle_open
         self._client.on_data = self._handle_data
+        # SmartWebSocketV2 exposes decoded Angel One control packets through
+        # this callback. A mode-0 packet is the protocol-level pong; ordinary
+        # market ticks are deliberately not treated as heartbeat evidence.
+        self._client.on_control_message = self._handle_control_message
         self._client.on_error = self._handle_error
         self._client.on_close = self._handle_close
 
@@ -182,11 +198,54 @@ class AngelOneMarketStream:
             )
             self._connected = True
             self._last_error = None
+            self._last_heartbeat_monotonic = self._monotonic()
         except Exception as exc:
             self._connected = False
             self._last_error = exc
             self._report_error(wsapp, exc)
             raise
+
+    def _handle_control_message(self, wsapp, message: dict) -> None:
+        if message.get("subscription_mode") == 0:
+            self._last_heartbeat_monotonic = self._monotonic()
+
+    def _check_heartbeat(self) -> bool:
+        """Close a connected socket when protocol pong packets stop arriving."""
+        if not self._connected or self._last_heartbeat_monotonic is None:
+            return False
+        age = self._monotonic() - self._last_heartbeat_monotonic
+        if age <= self._heartbeat_timeout_seconds:
+            return False
+        self.heartbeat_timeout_count += 1
+        self._connected = False
+        self._last_error = TimeoutError(
+            f"Angel One heartbeat timed out after {age:.1f}s"
+        )
+        self._report_error(self._client, self._last_error)
+        self._client.close_connection()
+        return True
+
+    def _heartbeat_watchdog(self) -> None:
+        while not self._heartbeat_stop.wait(self._heartbeat_check_interval_seconds):
+            if self._stop.is_set():
+                return
+            self._check_heartbeat()
+
+    def _start_heartbeat_watchdog(self) -> None:
+        self._heartbeat_stop.clear()
+        self._heartbeat_thread = threading.Thread(
+            target=self._heartbeat_watchdog,
+            name="angelone-ws-heartbeat",
+            daemon=True,
+        )
+        self._heartbeat_thread.start()
+
+    def _stop_heartbeat_watchdog(self) -> None:
+        self._heartbeat_stop.set()
+        thread = self._heartbeat_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=max(1.0, self._heartbeat_check_interval_seconds * 2))
+        self._heartbeat_thread = None
 
     def _handle_data(self, wsapp, tick: dict) -> None:
         self._last_tick_monotonic = self._monotonic()
@@ -207,6 +266,7 @@ class AngelOneMarketStream:
         unexpected close is retried too; close() stops the supervisor.
         """
         self._stop.clear()
+        self._start_heartbeat_watchdog()
         retries = 0
         while not self._stop.is_set():
             try:
@@ -230,9 +290,11 @@ class AngelOneMarketStream:
             if self._jitter_fraction:
                 delay += self._jitter(delay * self._jitter_fraction)
             self._sleep(max(0.0, delay))
+        self._stop_heartbeat_watchdog()
 
     def close(self) -> None:
         """Stop reconnecting and close the active SDK socket, if any."""
         self._stop.set()
+        self._heartbeat_stop.set()
         self._connected = False
         self._client.close_connection()
