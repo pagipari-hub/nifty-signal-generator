@@ -1,35 +1,47 @@
-from streaming.angelone_ws import AngelOneMarketStream, InstrumentSubscription
+import pytest
+
+from streaming.angelone_ws import (
+    AngelOneMarketStream,
+    BoundedTickBuffer,
+    InstrumentSubscription,
+)
 
 
 class FakeSocket:
-    def __init__(self, *args):
+    def __init__(self, *args, **kwargs):
         self.args = args
+        self.kwargs = kwargs
         self.subscriptions = []
         self.on_open = None
         self.on_data = None
         self.on_error = None
         self.on_close = None
+        self.connect_calls = 0
+        self.closed = False
+        self.connect_hook = None
 
     def subscribe(self, correlation_id, mode, token_list):
         self.subscriptions.append((correlation_id, mode, token_list))
 
     def connect(self):
+        self.connect_calls += 1
         self.on_open(self)
+        if self.connect_hook:
+            self.connect_hook(self)
 
     def close_connection(self):
         self.closed = True
 
 
-def test_stream_groups_and_deduplicates_subscriptions():
-    ticks = []
-    clients = []
+def make_stream(**overrides):
+    ticks, clients, errors = [], [], []
 
-    def factory(*args):
-        client = FakeSocket(*args)
+    def factory(*args, **kwargs):
+        client = FakeSocket(*args, **kwargs)
         clients.append(client)
         return client
 
-    stream = AngelOneMarketStream(
+    options = dict(
         auth_token="jwt",
         api_key="key",
         client_code="client",
@@ -41,8 +53,17 @@ def test_stream_groups_and_deduplicates_subscriptions():
             InstrumentSubscription(1, "26000"),
         ],
         on_tick=ticks.append,
+        on_error=lambda ws, error: errors.append(error),
         websocket_factory=factory,
+        sleep=lambda delay: None,
     )
+    options.update(overrides)
+    stream = AngelOneMarketStream(**options)
+    return stream, ticks, clients, errors
+
+
+def test_stream_groups_deduplicates_and_subscribes_on_open():
+    stream, ticks, clients, _ = make_stream()
     stream.connect()
 
     assert clients[0].subscriptions == [
@@ -54,25 +75,91 @@ def test_stream_groups_and_deduplicates_subscriptions():
     payload = {"token": "100", "last_traded_price": 12345}
     clients[0].on_data(clients[0], payload)
     assert ticks == [payload]
+    assert clients[0].kwargs["max_retry_attempt"] == 0
+
+
+def test_unexpected_close_reconnects_and_replays_subscriptions():
+    stream, _, clients, _ = make_stream(max_reconnect_attempts=2)
+
+    def close_after_first_open(client):
+        if client.connect_calls == 1:
+            client.on_close(client)
+        else:
+            stream.close()
+
+    clients_hook = []
+    # The factory is invoked once; emulate successive socket lifecycles.
+    stream._client.connect_hook = close_after_first_open
+    stream.connect()
+
+    assert stream.reconnect_count == 1
+    assert len(stream._client.subscriptions) == 2
+    assert stream._client.connect_calls == 2
+
+
+def test_reconnect_attempts_are_bounded_and_backoff_is_capped():
+    delays = []
+    stream, _, clients, _ = make_stream(
+        max_reconnect_attempts=3,
+        reconnect_base_delay=2,
+        reconnect_multiplier=3,
+        reconnect_max_delay=5,
+        sleep=delays.append,
+    )
+    stream.connect()
+    assert clients[0].connect_calls == 4
+    assert delays == [2, 5, 5]
+    assert stream.reconnect_count == 3
+
+
+def test_tick_freshness_uses_monotonic_clock():
+    now = [100.0]
+    stream, _, clients, _ = make_stream(
+        monotonic=lambda: now[0], max_tick_age_seconds=10
+    )
+    assert stream.is_stale()
+    stream._client.on_data(stream._client, {"token": "100"})
+    assert not stream.is_stale()
+    now[0] = 110.1
+    assert stream.is_stale()
+    assert stream.last_tick_age_seconds == pytest.approx(10.1)
+
+
+def test_close_stops_reconnect_supervisor():
+    stream, _, clients, _ = make_stream(max_reconnect_attempts=5)
+
+    def stop_on_first_open(client):
+        stream.close()
+
+    stream._client.connect_hook = stop_on_first_open
+    stream.connect()
+    assert clients[0].connect_calls == 1
+    assert clients[0].closed
 
 
 def test_stream_requires_credentials_and_subscription():
-    factory = lambda *args: FakeSocket(*args)
-    try:
-        AngelOneMarketStream(
-            auth_token="", api_key="key", client_code="client", feed_token="feed",
-            subscriptions=[InstrumentSubscription(2, "100")],
-            on_tick=lambda tick: None, websocket_factory=factory,
-        )
-        assert False, "expected credential validation"
-    except ValueError:
-        pass
+    factory = lambda *args, **kwargs: FakeSocket(*args, **kwargs)
+    base = dict(
+        auth_token="jwt", api_key="key", client_code="client", feed_token="feed",
+        subscriptions=[InstrumentSubscription(2, "100")],
+        on_tick=lambda tick: None, websocket_factory=factory,
+    )
+    with pytest.raises(ValueError):
+        AngelOneMarketStream(**{**base, "auth_token": ""})
+    with pytest.raises(ValueError):
+        AngelOneMarketStream(**{**base, "subscriptions": []})
 
-    try:
-        AngelOneMarketStream(
-            auth_token="jwt", api_key="key", client_code="client", feed_token="feed",
-            subscriptions=[], on_tick=lambda tick: None, websocket_factory=factory,
-        )
-        assert False, "expected subscription validation"
-    except ValueError:
-        pass
+
+def test_bounded_tick_buffer_rejects_newest_and_counts_overflow():
+    buffer = BoundedTickBuffer(maxsize=1)
+    first, second = {"token": "1"}, {"token": "2"}
+    assert buffer.put(first)
+    assert not buffer.put(second)
+    assert buffer.dropped_count == 1
+    assert buffer.qsize() == 1
+    assert buffer.get() == first
+
+
+def test_bounded_tick_buffer_validates_capacity():
+    with pytest.raises(ValueError):
+        BoundedTickBuffer(maxsize=0)
