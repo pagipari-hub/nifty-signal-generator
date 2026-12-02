@@ -12,7 +12,7 @@ This is a **market-data-only** validation. It must not place, modify, or cancel 
 
 ## Run the supplied soak harness
 
-The repository includes `scripts/angelone_ws_soak.py` and a manual GitHub Actions workflow named **Angel One WebSocket market soak (manual)**. The workflow reuses the existing Angel One Actions secrets (`ANGEL_API_KEY`, `ANGEL_CLIENT_CODE`, `ANGEL_PASSWORD`, `ANGEL_TOTP_SECRET`) and uploads only the sanitized report. Trigger it from Actions while the NSE market is open, select the feature branch, and provide current instrument tokens in the `subscriptions_json` input. Do not include credentials in workflow inputs.
+The repository includes `scripts/angelone_ws_soak.py` and a manual GitHub Actions workflow definition named **Angel One WebSocket market soak (manual)**. The workflow reuses the existing Angel One Actions secrets (`ANGEL_API_KEY`, `ANGEL_CLIENT_CODE`, `ANGEL_PASSWORD`, `ANGEL_TOTP_SECRET`) and uploads only the sanitized report. Important: because this PR is intentionally still a draft and the workflow file is only on the feature branch, GitHub's Actions UI will not show its Run workflow button until the workflow exists on the default branch. Do not merge merely to enable this test. For pre-merge validation, run the supplied script locally during NSE market hours using the command below; the workflow definition is staged for an approved post-merge run. Do not include credentials in workflow inputs.
 
 Set these environment variables in the shell or secret manager (never put values in source control):
 
