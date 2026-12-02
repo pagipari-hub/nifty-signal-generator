@@ -122,16 +122,17 @@ def main() -> int:
             signal.signal(sig, handler)
 
     ended_at = datetime.now(timezone.utc)
+    actual_duration = round(time.monotonic() - monotonic_started, 2)
     report = {
         "started_at_utc": started_at.isoformat(),
         "ended_at_utc": ended_at.isoformat(),
         "requested_duration_seconds": duration,
-        "actual_duration_seconds": round(time.monotonic() - monotonic_started, 2),
+        "actual_duration_seconds": actual_duration,
         "sdk_version": "smartapi-python==1.5.5",
         "symbols": symbols,
         "ticks_received_into_buffer": metrics["ticks_received"],
         "ticks_consumed_from_buffer": metrics["ticks_consumed"],
-        "ticks_per_minute": round(metrics["ticks_received"] / max(1.0, report_duration := (time.monotonic() - monotonic_started)) * 60, 2),
+        "ticks_per_minute": round(metrics["ticks_received"] / max(1.0, actual_duration) * 60, 2),
         "minimum_required_ticks": min_ticks,
         "websocket_pong_count": stream.heartbeat_pong_count,
         "connection_open_count": stream.connection_open_count,
