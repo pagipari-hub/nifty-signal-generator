@@ -126,7 +126,7 @@ def main() -> int:
         "sdk_version": "smartapi-python==1.5.5",
         "symbols": symbols,
         "ticks_received_into_buffer": metrics["ticks_received"],
-        "protocol_pong_count": stream.heartbeat_pong_count,
+        "websocket_pong_count": stream.heartbeat_pong_count,
         "connection_open_count": stream.connection_open_count,
         "reconnect_count": stream.reconnect_count,
         "heartbeat_timeout_count": stream.heartbeat_timeout_count,
@@ -146,7 +146,7 @@ def main() -> int:
     passed = (
         report["actual_duration_seconds"] >= duration * 0.95
         and report["connection_open_count"] >= 1
-        and report["protocol_pong_count"] > 0
+        and report["websocket_pong_count"] > 0
         and report["dropped_tick_count"] == 0
         and report["connector_thread_stopped"]
         and report["consumer_thread_stopped"]
