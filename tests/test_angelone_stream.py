@@ -164,3 +164,39 @@ def test_bounded_tick_buffer_rejects_newest_and_counts_overflow():
 def test_bounded_tick_buffer_validates_capacity():
     with pytest.raises(ValueError):
         BoundedTickBuffer(maxsize=0)
+
+
+def test_protocol_pong_refreshes_heartbeat_and_market_ticks_do_not():
+    now = [100.0]
+    stream, _, clients, _ = make_stream(
+        monotonic=lambda: now[0],
+        heartbeat_timeout_seconds=20,
+        heartbeat_check_interval_seconds=1,
+    )
+    stream._client.on_open(stream._client)
+    now[0] = 119.0
+    # A market tick is not a heartbeat acknowledgement.
+    stream._client.on_data(stream._client, {"token": "100"})
+    assert not stream._check_heartbeat()
+    now[0] = 121.0
+    assert stream._check_heartbeat()
+    assert stream.heartbeat_timeout_count == 1
+    assert clients[0].closed
+
+
+def test_protocol_pong_keeps_quiet_instrument_connection_healthy():
+    now = [100.0]
+    stream, _, clients, _ = make_stream(
+        monotonic=lambda: now[0],
+        heartbeat_timeout_seconds=20,
+        heartbeat_check_interval_seconds=1,
+    )
+    stream._client.on_open(stream._client)
+    now[0] = 115.0
+    stream._client.on_control_message(
+        stream._client, {"subscription_mode": 0}
+    )
+    now[0] = 130.0
+    assert not stream._check_heartbeat()
+    assert stream.heartbeat_timeout_count == 0
+    assert not clients[0].closed
