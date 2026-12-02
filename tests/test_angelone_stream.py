@@ -205,7 +205,8 @@ def test_pinned_smartapi_sdk_uses_websocket_client_pong_callback():
     stream, _, _, _ = make_stream(websocket_factory=SmartWebSocketV2)
     now = [100.0]
     stream._monotonic = lambda: now[0]
-    stream._handle_open(stream._client)
+    stream._connected = True
+    stream._last_heartbeat_monotonic = 100.0
     now[0] = 115.0
 
     # The pinned SDK passes its _on_pong callback to websocket-client's
