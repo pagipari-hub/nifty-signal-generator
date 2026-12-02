@@ -2,11 +2,11 @@
 
 ## Scope and broker boundary
 
-This repository is the Angel One project. Angel One is the intended broker for **both market data and order execution**. The separate Shoonya VM deployment is out of scope and must not be modified or coupled to this repository.
+Angel One is the **only broker** for both market data and order execution. Shoonya is retired from the target architecture. The legacy Shoonya webhook is temporary migration debt and must be removed after Angel One reaches functional parity; no new feature may depend on Shoonya.
 
 ## Current baseline
 
-The current runner is a scheduled, five-minute NIFTY weekly-options signal generator. It logs in through Angel One REST APIs, resolves a small set of NIFTY option strikes, fetches candles, calculates EMA/VWAP signals, and sends a webhook to a separate Shoonya execution service. GitHub Actions is the scheduler. This is not yet a continuously running streaming platform.
+The current runner is a scheduled, five-minute NIFTY weekly-options signal generator. It logs in through Angel One REST APIs, resolves a small set of NIFTY option strikes, fetches candles, calculates EMA/VWAP signals, and currently delegates order execution and spread management to a legacy Shoonya webhook. GitHub Actions is the scheduler. This is not yet a continuously running streaming platform.
 
 ## Target architecture
 
@@ -21,23 +21,25 @@ The current runner is a scheduled, five-minute NIFTY weekly-options signal gener
 
 ## Safe delivery sequence
 
-- Phase 0: architecture and broker boundary; preserve the current runner and webhook behavior.
+- Phase 0: lock the Angel One-only broker boundary and inventory every legacy Shoonya execution dependency.
 - Phase 1: normalized market-data event model, WebSocket adapter, instrument subscription manager, reconnect/heartbeat/data-staleness handling, and deterministic tests.
 - Phase 2: option-chain/analytics and strategy interfaces; replay historical or captured events.
 - Phase 3: paper execution and full order lifecycle simulation.
-- Phase 4: Angel One live execution adapter, initially disabled by default; test order validation and reconciliation without enabling live orders.
-- Phase 5: shadow mode, paper validation, operational monitoring, and only then a separately controlled live rollout.
+- Phase 4: Angel One execution adapter for entry, exit, spread management, order modification/cancellation, and broker reconciliation. Live placement remains disabled by default.
+- Phase 5: prove parity in paper/shadow mode, cut over the existing strategy, then delete the Shoonya webhook, webhook secrets/configuration, and workflow wiring.
+- Phase 6: operational monitoring and separately controlled live rollout after all safety gates pass.
 
 ## Non-negotiable safety rules
 
+- Angel One is the only broker in the final system; do not add Shoonya fallbacks or new Shoonya dependencies.
 - Live order placement is disabled by default.
 - No live order can be sent unless an explicit runtime enable flag, risk checks, and kill-switch checks all pass.
 - Never infer a fill from an order acknowledgement; reconcile with broker order/trade/position data.
 - Use idempotency keys and persisted order intents to prevent duplicate orders after retries or restarts.
 - Reject stale quotes, invalid contracts, missing lot sizes, crossed/illiquid markets, and orders beyond configured risk limits.
 - Secrets belong in GitHub/host secret stores, never committed files or logs.
-- Do not remove the existing Shoonya webhook until the Angel One replacement has passed parity tests and an explicit migration review.
+- Do not delete the legacy execution path until Angel One has passed entry/exit/spread-management parity tests; deletion is a required cutover step, not an optional long-term fallback.
 
 ## Acceptance gates
 
-Each phase must include unit tests and recorded evidence. A feature is not complete merely because it imports or connects: reconnects, data gaps, duplicate events, rate limits, partial fills, rejected orders, restarts, and broker reconciliation must be tested. The existing strategy's behavior must remain unchanged until a separately reviewed migration is approved.
+Each phase must include unit tests and recorded evidence. A feature is not complete merely because it imports or connects: reconnects, data gaps, duplicate events, rate limits, partial fills, rejected orders, restarts, and broker reconciliation must be tested. The existing strategy's behavior must remain unchanged until the Angel One migration is separately tested and approved.
