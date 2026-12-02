@@ -10,6 +10,29 @@ This is a **market-data-only** validation. It must not place, modify, or cancel 
 - Use one liquid NSE cash/index instrument and one actively traded NSE F&O contract. Resolve current tokens from the official instrument master; do not reuse stale tokens.
 - Confirm the installed `smartapi-python` version is the repository-pinned `1.5.5` and that its `SmartWebSocketV2` exposes the `on_control_message` callback used for protocol pong monitoring.
 
+## Run the supplied soak harness
+
+The repository includes `scripts/angelone_ws_soak.py`. Run it from the repository root on a secure machine during NSE market hours.
+
+Set these environment variables in the shell or secret manager (never put values in source control):
+
+- `ANGEL_API_KEY`
+- `ANGEL_CLIENT_CODE`
+- `ANGEL_PASSWORD`
+- `ANGEL_TOTP_SECRET`
+- `ANGEL_WS_SUBSCRIPTIONS`: JSON array of objects with `exchange_type`, `token`, and `symbol`. Example shape only: `[{"exchange_type":1,"token":"<current-token>","symbol":"NIFTY"},{"exchange_type":2,"token":"<current-token>","symbol":"CURRENT_FNO_SYMBOL"}]`
+
+Optional settings: `ANGEL_WS_SOAK_SECONDS=5400`, `ANGEL_WS_BUFFER_CAPACITY=50000`, `ANGEL_WS_MAX_RECONNECTS=5`, and `ANGEL_WS_SOAK_REPORT=angelone_ws_soak_report.json`.
+
+Install the pinned dependencies and run:
+
+```bash
+pip install -r requirements.txt
+python -m scripts.angelone_ws_soak
+```
+
+The runner uses the existing `login_with_cache()` authentication flow, writes a sanitized JSON report, and exits non-zero if the requested duration is not completed, no connection/pong is observed, ticks are dropped, or shutdown does not complete. Do not upload the session cache file; only the sanitized report is evidence.
+
 ## Test procedure
 
 1. Start the stream with the two resolved subscriptions and a bounded tick buffer sized for the expected load.
