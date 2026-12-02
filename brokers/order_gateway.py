@@ -41,10 +41,10 @@ class OrderIntent:
                             ("symboltoken", self.symboltoken), ("product_type", self.product_type)):
             if not value.strip():
                 raise ValueError(f"{name} is required")
-        if isinstance(self.quantity, bool) or self.quantity <= 0:
-            raise ValueError("quantity must be a positive integer")
-        if not isinstance(self.quantity, int):
+        if isinstance(self.quantity, bool) or not isinstance(self.quantity, int):
             raise ValueError("quantity must be an integer number of units")
+        if self.quantity <= 0:
+            raise ValueError("quantity must be a positive integer")
         if self.price < 0:
             raise ValueError("price cannot be negative")
         if self.order_type is OrderType.LIMIT and self.price <= 0:
