@@ -69,6 +69,9 @@ def main() -> int:
             return
         with metrics_lock:
             metrics["ticks_received"] += 1
+            metrics["buffer_high_water"] = max(
+                metrics["buffer_high_water"], buffer.qsize()
+            )
 
     def consume():
         while not stop_consumer.is_set() or buffer.qsize():
@@ -76,10 +79,6 @@ def main() -> int:
                 buffer.get(timeout=0.25)
             except queue.Empty:
                 continue
-            with metrics_lock:
-                metrics["buffer_high_water"] = max(
-                    metrics["buffer_high_water"], buffer.qsize()
-                )
 
     stream = AngelOneMarketStream(
         auth_token=auth_token,
