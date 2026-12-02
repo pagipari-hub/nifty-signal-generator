@@ -43,7 +43,7 @@ class AngelOneMarketStream:
         on_tick: Callable[[dict], None],
         on_error: Callable[[object, object], None] | None = None,
         websocket_factory: Callable | None = None,
-        correlation_id: str = "optstream01",
+        correlation_id: str = "optstrm01",
     ) -> None:
         credentials = (auth_token, api_key, client_code, feed_token)
         if not all(isinstance(value, str) and value.strip() for value in credentials):
