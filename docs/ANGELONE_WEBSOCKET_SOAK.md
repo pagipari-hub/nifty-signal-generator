@@ -12,7 +12,7 @@ This is a **market-data-only** validation. It must not place, modify, or cancel 
 
 ## Run the supplied soak harness
 
-The repository includes `scripts/angelone_ws_soak.py`. Run it from the repository root on a secure machine during NSE market hours.
+The repository includes `scripts/angelone_ws_soak.py` and a manual GitHub Actions workflow named **Angel One WebSocket market soak (manual)**. The workflow reuses the existing Angel One Actions secrets (`ANGEL_API_KEY`, `ANGEL_CLIENT_CODE`, `ANGEL_PASSWORD`, `ANGEL_TOTP_SECRET`) and uploads only the sanitized report. Trigger it from Actions while the NSE market is open, select the feature branch, and provide current instrument tokens in the `subscriptions_json` input. Do not include credentials in workflow inputs.
 
 Set these environment variables in the shell or secret manager (never put values in source control):
 
@@ -31,7 +31,7 @@ pip install -r requirements.txt
 python -m scripts.angelone_ws_soak
 ```
 
-The runner uses the existing `login_with_cache()` authentication flow, writes a sanitized JSON report, and exits non-zero if the requested duration is not completed, no connection/pong is observed, ticks are dropped, or shutdown does not complete. Do not upload the session cache file; only the sanitized report is evidence.
+The runner uses the existing `login_with_cache()` authentication flow, writes a sanitized JSON report, and exits non-zero if the requested duration is not completed, no connection/pong is observed, ticks are dropped, or shutdown does not complete. The manual workflow uploads only this report; it does not upload the session cache. The workflow is manual-only and never places orders.
 
 ## Test procedure
 
