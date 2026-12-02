@@ -46,7 +46,7 @@ def test_stream_groups_and_deduplicates_subscriptions():
     stream.connect()
 
     assert clients[0].subscriptions == [
-        ("optstream01", 3, [
+        ("optstrm01", 3, [
             {"exchangeType": 1, "tokens": ["26000"]},
             {"exchangeType": 2, "tokens": ["100", "200"]},
         ])
