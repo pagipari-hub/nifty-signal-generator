@@ -14,7 +14,7 @@ feature/angelone-streaming-options-platform
 
 - Recorded the Angel One-only target broker boundary and staged migration gates.
 - Added a broker-neutral order-intent contract and deterministic paper execution gateway.
-- Added Angel One SmartAPI WebSocket V2 adapter with grouped/deduplicated subscriptions, bounded reconnect supervisor, capped exponential backoff, subscription replay, WebSocket transport-pong heartbeat watchdog, tick freshness tracking, and bounded tick-buffer backpressure accounting.
+- Added Angel One SmartAPI WebSocket V2 adapter with grouped/deduplicated subscriptions, bounded reconnect supervisor, capped exponential backoff, subscription replay, WebSocket transport-pong heartbeat watchdog, tick freshness tracking, and bounded tick-buffer backpressure accounting. The watchdog callback wiring is exercised through the pinned SDK's actual `connect()` construction path; a simulated heartbeat timeout is tested through bounded reconnect and subscription replay.
 - Added tests for WebSocket reconnect/re-subscribe, retry bounds/backoff, stale tick detection, bounded-buffer overflow, subscription formatting, and paper-order safety.
 - Added a push/PR GitHub Actions unit-test workflow and isolated development test requirements.
 - Added fail-closed placeholder for Angel One live execution. It cannot place an order in this phase.
