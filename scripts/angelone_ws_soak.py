@@ -45,8 +45,9 @@ def main() -> int:
     duration = int(os.environ.get("ANGEL_WS_SOAK_SECONDS", "5400"))
     capacity = int(os.environ.get("ANGEL_WS_BUFFER_CAPACITY", "50000"))
     max_reconnects = int(os.environ.get("ANGEL_WS_MAX_RECONNECTS", "5"))
-    if duration <= 0 or capacity <= 0 or max_reconnects < 0:
-        raise ValueError("Duration/capacity must be positive and reconnects non-negative")
+    min_ticks = int(os.environ.get("ANGEL_WS_MIN_TICKS", "100"))
+    if duration <= 0 or capacity <= 0 or max_reconnects < 0 or min_ticks < 1:
+        raise ValueError("Duration/capacity/minimum ticks must be positive and reconnects non-negative")
 
     subscriptions, symbols = parse_subscriptions(os.environ["ANGEL_WS_SUBSCRIPTIONS"])
     # Authentication uses the repository's established session flow. Tokens
@@ -61,8 +62,9 @@ def main() -> int:
 
     buffer = BoundedTickBuffer(maxsize=capacity)
     stop_consumer = threading.Event()
-    metrics = {"ticks_received": 0, "buffer_high_water": 0, "consumer_errors": 0}
+    metrics = {"ticks_received": 0, "ticks_consumed": 0, "buffer_high_water": 0}
     metrics_lock = threading.Lock()
+    monotonic_started = time.monotonic()
 
     def receive_tick(tick):
         if not buffer.put(tick):
@@ -77,6 +79,8 @@ def main() -> int:
         while not stop_consumer.is_set() or buffer.qsize():
             try:
                 buffer.get(timeout=0.25)
+                with metrics_lock:
+                    metrics["ticks_consumed"] += 1
             except queue.Empty:
                 continue
 
@@ -122,10 +126,13 @@ def main() -> int:
         "started_at_utc": started_at.isoformat(),
         "ended_at_utc": ended_at.isoformat(),
         "requested_duration_seconds": duration,
-        "actual_duration_seconds": round((ended_at - started_at).total_seconds(), 2),
+        "actual_duration_seconds": round(time.monotonic() - monotonic_started, 2),
         "sdk_version": "smartapi-python==1.5.5",
         "symbols": symbols,
         "ticks_received_into_buffer": metrics["ticks_received"],
+        "ticks_consumed_from_buffer": metrics["ticks_consumed"],
+        "ticks_per_minute": round(metrics["ticks_received"] / max(1.0, report_duration := (time.monotonic() - monotonic_started)) * 60, 2),
+        "minimum_required_ticks": min_ticks,
         "websocket_pong_count": stream.heartbeat_pong_count,
         "connection_open_count": stream.connection_open_count,
         "reconnect_count": stream.reconnect_count,
@@ -133,7 +140,6 @@ def main() -> int:
         "buffer_capacity": capacity,
         "buffer_high_water_mark": metrics["buffer_high_water"],
         "dropped_tick_count": buffer.dropped_count,
-        "connected_at_shutdown": stream.connected,
         "connector_thread_stopped": not connector.is_alive(),
         "consumer_thread_stopped": not consumer.is_alive(),
         "market_data_only": True,
@@ -147,6 +153,8 @@ def main() -> int:
         report["actual_duration_seconds"] >= duration * 0.95
         and report["connection_open_count"] >= 1
         and report["websocket_pong_count"] > 0
+        and report["ticks_received_into_buffer"] >= min_ticks
+        and report["ticks_consumed_from_buffer"] == report["ticks_received_into_buffer"]
         and report["dropped_tick_count"] == 0
         and report["connector_thread_stopped"]
         and report["consumer_thread_stopped"]
