@@ -17,6 +17,11 @@ on:
         required: true
         default: "5"
         type: string
+      minimum_ticks:
+        description: "Minimum accepted market ticks for a valid traffic soak"
+        required: true
+        default: "100"
+        type: string
 
 permissions:
   contents: read
@@ -34,6 +39,8 @@ jobs:
       ANGEL_WS_SUBSCRIPTIONS: ${{ inputs.subscriptions_json }}
       ANGEL_WS_SOAK_SECONDS: ${{ inputs.duration_seconds }}
       ANGEL_WS_MAX_RECONNECTS: ${{ inputs.max_reconnects }}
+      ANGEL_WS_MIN_TICKS: ${{ inputs.minimum_ticks }}
+      ANGEL_WS_BUFFER_CAPACITY: "50000"
       ANGEL_WS_SOAK_REPORT: angelone_ws_soak_report.json
     steps:
       - name: Check out feature branch
