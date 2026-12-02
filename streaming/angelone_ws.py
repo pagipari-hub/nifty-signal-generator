@@ -272,29 +272,31 @@ class AngelOneMarketStream:
         self._stop.clear()
         self._start_heartbeat_watchdog()
         retries = 0
-        while not self._stop.is_set():
-            try:
-                self._client.connect()
-            except Exception as exc:
-                self._connected = False
-                self._last_error = exc
-                self._report_error(self._client, exc)
+        try:
+            while not self._stop.is_set():
+                try:
+                    self._client.connect()
+                except Exception as exc:
+                    self._connected = False
+                    self._last_error = exc
+                    self._report_error(self._client, exc)
 
-            if self._stop.is_set():
-                break
-            if retries >= self._max_reconnect_attempts:
-                break
+                if self._stop.is_set():
+                    break
+                if retries >= self._max_reconnect_attempts:
+                    break
 
-            retries += 1
-            self.reconnect_count += 1
-            delay = min(
-                self._reconnect_base_delay * (self._reconnect_multiplier ** (retries - 1)),
-                self._reconnect_max_delay,
-            )
-            if self._jitter_fraction:
-                delay += self._jitter(delay * self._jitter_fraction)
-            self._sleep(max(0.0, delay))
-        self._stop_heartbeat_watchdog()
+                retries += 1
+                self.reconnect_count += 1
+                delay = min(
+                    self._reconnect_base_delay * (self._reconnect_multiplier ** (retries - 1)),
+                    self._reconnect_max_delay,
+                )
+                if self._jitter_fraction:
+                    delay += self._jitter(delay * self._jitter_fraction)
+                self._sleep(max(0.0, delay))
+        finally:
+            self._stop_heartbeat_watchdog()
 
     def close(self) -> None:
         """Stop reconnecting and close the active SDK socket, if any."""
