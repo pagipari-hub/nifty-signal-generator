@@ -36,9 +36,9 @@ The runner uses the existing `login_with_cache()` authentication flow, writes a 
 ## Test procedure
 
 1. Start the stream with the two resolved subscriptions and a bounded tick buffer sized for the expected load.
-2. Run continuously for at least 90 minutes. Record start/end timestamps, SDK version, instrument identifiers/tokens, received tick count, protocol pong count, reconnect count, heartbeat timeout count, buffer depth high-water mark, and dropped tick count. Do not record credentials.
+2. Run continuously for at least 90 minutes. Record start/end timestamps, SDK version, instrument identifiers/tokens, received tick count, WebSocket transport pong count, reconnect count, heartbeat timeout count, buffer depth high-water mark, and dropped tick count. Do not record credentials.
 3. During the run, observe natural network/broker disconnects. Verify each reconnect causes a fresh subscription request for every configured token.
-4. Confirm protocol pong packets refresh heartbeat health even when an instrument has no trades. Market ticks alone must not refresh heartbeat health.
+4. Confirm WebSocket transport pong frames refresh heartbeat health even when an instrument has no trades. Market ticks alone must not refresh heartbeat health.
 5. Confirm a missing protocol pong closes the socket and enters the bounded reconnect path; verify the reconnect limit is respected.
 6. Confirm buffer overflow increments the drop counter and is treated as a data-quality failure, not silently ignored.
 7. Stop the process with the normal shutdown signal. Confirm the socket and watchdog thread stop and no further reconnect is attempted.
