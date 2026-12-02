@@ -193,28 +193,23 @@ def test_protocol_pong_keeps_quiet_instrument_connection_healthy():
     )
     stream._client.on_open(stream._client)
     now[0] = 115.0
-    stream._client.on_control_message(
-        stream._client, {"subscription_mode": 0}
-    )
+    stream._client._on_pong(stream._client, b"")
     now[0] = 130.0
     assert not stream._check_heartbeat()
     assert stream.heartbeat_timeout_count == 0
     assert not clients[0].closed
 
-def test_pinned_smartapi_sdk_exposes_protocol_pong_callback_contract():
+def test_pinned_smartapi_sdk_uses_websocket_client_pong_callback():
     from SmartApi.smartWebSocketV2 import SmartWebSocketV2
 
-    client = SmartWebSocketV2(
-        "jwt", "api-key", "client-code", "feed-token", max_retry_attempt=0
-    )
-    observed = []
-    pong_calls = []
-    client.on_control_message = lambda ws, message: observed.append(message)
-    client._on_pong = lambda ws, payload: pong_calls.append(payload)
-    client.wsapp = object()
+    stream, _, _, _ = make_stream(websocket_factory=SmartWebSocketV2)
+    now = [100.0]
+    stream._monotonic = lambda: now[0]
+    stream._handle_open(stream._client)
+    now[0] = 115.0
 
-    control_packet = {"subscription_mode": 0}
-    client._handle_control_message(control_packet)
-
-    assert pong_calls == ["pong"]
-    assert observed == [control_packet]
+    # The pinned SDK passes its _on_pong callback to websocket-client's
+    # WebSocketApp. The wrapper replaces it with the watchdog callback.
+    stream._client._on_pong(stream._client, b"")
+    assert stream.heartbeat_pong_count == 1
+    assert stream._last_heartbeat_monotonic == 115.0
