@@ -1,11 +1,14 @@
-"""Thin, testable adapter around Angel One SmartAPI WebSocket V2.
+"""Reliable, testable adapter around Angel One SmartAPI WebSocket V2.
 
-The SDK owns the socket loop. This adapter owns token validation, subscription
-formatting, and forwarding decoded ticks to the platform callback. Keep
-callbacks lightweight; enqueue ticks for downstream processing.
+The SDK owns one socket connection at a time. This module owns bounded
+reconnection, subscription replay on every open, tick freshness tracking,
+and an optional bounded handoff buffer. It contains no strategy/order logic.
 """
 from __future__ import annotations
 
+import queue
+import threading
+import time
 from dataclasses import dataclass
 from typing import Callable, Iterable, Protocol
 
@@ -27,8 +30,36 @@ class WebSocketClient(Protocol):
     def close_connection(self) -> None: ...
 
 
+class BoundedTickBuffer:
+    """Thread-safe bounded tick handoff; overflow rejects the newest tick.
+
+    Rejected ticks are counted, never silently overwritten. The consumer must
+    monitor dropped_count and treat any non-zero value as a data-quality event.
+    """
+
+    def __init__(self, maxsize: int = 10_000) -> None:
+        if not isinstance(maxsize, int) or maxsize <= 0:
+            raise ValueError("maxsize must be a positive integer")
+        self._queue: queue.Queue[dict] = queue.Queue(maxsize=maxsize)
+        self.dropped_count = 0
+
+    def put(self, tick: dict) -> bool:
+        try:
+            self._queue.put_nowait(tick)
+            return True
+        except queue.Full:
+            self.dropped_count += 1
+            return False
+
+    def get(self, timeout: float | None = None) -> dict:
+        return self._queue.get(timeout=timeout)
+
+    def qsize(self) -> int:
+        return self._queue.qsize()
+
+
 class AngelOneMarketStream:
-    """Angel One SmartWebSocketV2 wrapper; no strategy or order logic here."""
+    """Angel One SmartWebSocketV2 wrapper with bounded lifecycle controls."""
 
     SNAP_QUOTE_MODE = 3
 
@@ -44,6 +75,15 @@ class AngelOneMarketStream:
         on_error: Callable[[object, object], None] | None = None,
         websocket_factory: Callable | None = None,
         correlation_id: str = "optstrm01",
+        max_reconnect_attempts: int = 5,
+        reconnect_base_delay: float = 1.0,
+        reconnect_max_delay: float = 30.0,
+        reconnect_multiplier: float = 2.0,
+        jitter_fraction: float = 0.0,
+        max_tick_age_seconds: float = 15.0,
+        sleep: Callable[[float], None] = time.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
+        jitter: Callable[[float], float] | None = None,
     ) -> None:
         credentials = (auth_token, api_key, client_code, feed_token)
         if not all(isinstance(value, str) and value.strip() for value in credentials):
@@ -56,20 +96,44 @@ class AngelOneMarketStream:
                 raise ValueError("exchange_type must be a positive integer")
             if not item.token or not str(item.token).strip():
                 raise ValueError("instrument token is required")
-        if len(correlation_id) > 10 or not correlation_id.isalnum():
+        if not isinstance(correlation_id, str) or len(correlation_id) > 10 or not correlation_id.isalnum():
             raise ValueError("correlation_id must be at most 10 alphanumeric characters")
+        if not isinstance(max_reconnect_attempts, int) or max_reconnect_attempts < 0:
+            raise ValueError("max_reconnect_attempts must be a non-negative integer")
+        if reconnect_base_delay < 0 or reconnect_max_delay < 0 or reconnect_multiplier < 1:
+            raise ValueError("reconnect delays must be non-negative and multiplier >= 1")
+        if max_tick_age_seconds <= 0:
+            raise ValueError("max_tick_age_seconds must be positive")
+        if not 0 <= jitter_fraction <= 1:
+            raise ValueError("jitter_fraction must be between 0 and 1")
 
         if websocket_factory is None:
             from SmartApi.smartWebSocketV2 import SmartWebSocketV2
             websocket_factory = SmartWebSocketV2
 
+        # Disable the SDK's own retry loop. This class is the single owner of
+        # reconnect policy, making attempts bounded and deterministic.
         self._client: WebSocketClient = websocket_factory(
-            auth_token, api_key, client_code, feed_token
+            auth_token, api_key, client_code, feed_token, max_retry_attempt=0
         )
         self._on_tick = on_tick
         self._on_error_callback = on_error
         self._correlation_id = correlation_id
         self._token_list = self._build_token_list(self.subscriptions)
+        self._max_reconnect_attempts = max_reconnect_attempts
+        self._reconnect_base_delay = reconnect_base_delay
+        self._reconnect_max_delay = reconnect_max_delay
+        self._reconnect_multiplier = reconnect_multiplier
+        self._jitter_fraction = jitter_fraction
+        self._max_tick_age_seconds = max_tick_age_seconds
+        self._sleep = sleep
+        self._monotonic = monotonic
+        self._jitter = jitter or (lambda upper: 0.0)
+        self._stop = threading.Event()
+        self._connected = False
+        self._last_tick_monotonic: float | None = None
+        self._last_error: object | None = None
+        self.reconnect_count = 0
         self._client.on_open = self._handle_open
         self._client.on_data = self._handle_data
         self._client.on_error = self._handle_error
@@ -90,25 +154,85 @@ class AngelOneMarketStream:
             for exchange_type, tokens in sorted(grouped.items())
         ]
 
-    def _handle_open(self, wsapp) -> None:
-        self._client.subscribe(
-            self._correlation_id, self.SNAP_QUOTE_MODE, self._token_list
-        )
+    @property
+    def connected(self) -> bool:
+        return self._connected
 
-    def _handle_data(self, wsapp, tick: dict) -> None:
-        # Keep the broker's decoded payload intact. Unit scaling and timestamp
-        # interpretation belong in a separately tested normalization layer.
-        self._on_tick(tick)
+    @property
+    def last_tick_age_seconds(self) -> float | None:
+        if self._last_tick_monotonic is None:
+            return None
+        return max(0.0, self._monotonic() - self._last_tick_monotonic)
 
-    def _handle_error(self, wsapp, error) -> None:
+    def is_stale(self) -> bool:
+        """True until the first tick, or when the latest tick exceeds its SLA."""
+        age = self.last_tick_age_seconds
+        return age is None or age > self._max_tick_age_seconds
+
+    def _report_error(self, wsapp, error) -> None:
         if self._on_error_callback is not None:
             self._on_error_callback(wsapp, error)
 
-    def _handle_close(self, wsapp) -> None:
-        return None
+    def _handle_open(self, wsapp) -> None:
+        # Subscribe every time a socket opens; never rely on SDK-global
+        # RESUBSCRIBE_FLAG/input_request_dict state surviving reconnects.
+        try:
+            self._client.subscribe(
+                self._correlation_id, self.SNAP_QUOTE_MODE, self._token_list
+            )
+            self._connected = True
+            self._last_error = None
+        except Exception as exc:
+            self._connected = False
+            self._last_error = exc
+            self._report_error(wsapp, exc)
+            raise
+
+    def _handle_data(self, wsapp, tick: dict) -> None:
+        self._last_tick_monotonic = self._monotonic()
+        self._on_tick(tick)
+
+    def _handle_error(self, wsapp, error) -> None:
+        self._connected = False
+        self._last_error = error
+        self._report_error(wsapp, error)
+
+    def _handle_close(self, wsapp, *args) -> None:
+        self._connected = False
 
     def connect(self) -> None:
-        self._client.connect()
+        """Run the socket and reconnect at most max_reconnect_attempts times.
+
+        SmartWebSocketV2.connect() blocks until its socket exits. A normal
+        unexpected close is retried too; close() stops the supervisor.
+        """
+        self._stop.clear()
+        retries = 0
+        while not self._stop.is_set():
+            try:
+                self._client.connect()
+            except Exception as exc:
+                self._connected = False
+                self._last_error = exc
+                self._report_error(self._client, exc)
+
+            if self._stop.is_set():
+                break
+            if retries >= self._max_reconnect_attempts:
+                break
+
+            retries += 1
+            self.reconnect_count += 1
+            delay = min(
+                self._reconnect_base_delay * (self._reconnect_multiplier ** (retries - 1)),
+                self._reconnect_max_delay,
+            )
+            if self._jitter_fraction:
+                delay += self._jitter(delay * self._jitter_fraction)
+            self._sleep(max(0.0, delay))
 
     def close(self) -> None:
+        """Stop reconnecting and close the active SDK socket, if any."""
+        self._stop.set()
+        self._connected = False
         self._client.close_connection()
