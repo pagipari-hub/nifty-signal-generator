@@ -47,7 +47,9 @@ class WebhookContractTests(unittest.TestCase):
         with patch.object(webhook, "WEBHOOK_URL", "https://example.invalid/webhook"), \
              patch.object(webhook, "WEBHOOK_SECRET", "test-secret"), \
              patch.object(webhook, "WEBHOOK_RETRY_ATTEMPTS", 2), \
-             patch.object(webhook.requests, "post", return_value=response) as post:
+             patch.object(webhook.time, "sleep"), \
+             patch.object(webhook.requests, "post",
+                          side_effect=[webhook.requests.Timeout("temporary timeout"), response]) as post:
             webhook.send_to_webhook({
                 "action": "ENTRY_SPREAD",
                 "sell_symbol": "SELL",
