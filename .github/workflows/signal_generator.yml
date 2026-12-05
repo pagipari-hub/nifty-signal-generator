@@ -50,6 +50,9 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Run webhook contract tests
+        run: python -m unittest discover -s tests -v
+
       # FIX (2.1): instrument_master.json was never persisted between runs
       # (fresh checkout every time), so angelone_client.py's same-day cache
       # check always missed and the file was re-downloaded on every single
