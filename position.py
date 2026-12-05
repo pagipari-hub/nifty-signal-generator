@@ -54,6 +54,7 @@ def manage_legacy_single_leg_exit(state, pos, instruments, expiry, smart_api, pr
             "qty": pos["qty"],
             "price": float(last["close"]),
             "time": now_ist().isoformat(),
+            "position_entry_time": pos.get("entry_time"),
         })
 
         if webhook_confirmed_ok(resp):
@@ -277,6 +278,8 @@ def manage_spread_exit(state, pos, instruments, expiry, smart_api, prev_day, pre
         "hedge_current_price": hedge_current_price,
         "entry_price": pos["entry_price"],
         "hedge_entry_price": pos.get("hedge_entry_price"),
+        "candle_time": last["time"].isoformat() if hasattr(last["time"], "isoformat") else str(last["time"]),
+        "position_entry_time": pos.get("entry_time"),
         "time": now_ist().isoformat(),
     })
 
