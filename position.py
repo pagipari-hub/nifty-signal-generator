@@ -213,6 +213,7 @@ def manage_spread_exit(state, pos, instruments, expiry, smart_api, prev_day, pre
             "hedge_exit_price": hedge_exit_price,
             "entry_price": pos["entry_price"],
             "hedge_entry_price": pos.get("hedge_entry_price"),
+            "position_entry_time": pos.get("entry_time"),
             "time": now_ist().isoformat(),
         })
 
