@@ -14,23 +14,28 @@ def summarize(frame: pd.DataFrame, horizons=(5, 10, 15, 30)) -> pd.DataFrame:
     for horizon in horizons:
         col = f"fwd_{horizon}m_pct"
         valid = frame.dropna(subset=["weighted_pressure_pct", "breadth_pct", col]).copy()
+        pressure_dir = valid.weighted_pressure_pct.apply(lambda x: 1 if x > 0 else (-1 if x < 0 else 0))
+        breadth_dir = (valid.breadth_pct - 50).apply(lambda x: 1 if x > 0 else (-1 if x < 0 else 0))
+        acceleration_dir = valid.pressure_change_5m.apply(lambda x: 1 if x > 0 else (-1 if x < 0 else 0))
         cases = [
-            ("A_weighted_pressure", valid.weighted_pressure_pct > 0),
-            ("B_equal_breadth", valid.breadth_pct > 50),
-            ("C_pressure_and_breadth", (valid.weighted_pressure_pct > 0) & (valid.breadth_pct > 50)),
-            ("D_pressure_breadth_acceleration", (valid.weighted_pressure_pct > 0) & (valid.breadth_pct > 50) & (valid.pressure_change_5m > 0)),
+            ("A_weighted_pressure", pressure_dir),
+            ("B_equal_breadth", breadth_dir),
+            ("C_pressure_and_breadth_agree", pressure_dir.where(pressure_dir == breadth_dir, 0)),
+            ("D_agreement_plus_acceleration", pressure_dir.where((pressure_dir == breadth_dir) & (pressure_dir == acceleration_dir), 0)),
         ]
-        for name, mask in cases:
-            sample = valid[mask]
+        for name, direction in cases:
+            sample = valid.loc[direction != 0].copy()
+            signed_direction = direction.loc[direction != 0]
             if sample.empty:
                 rows.append({"model": name, "horizon_min": horizon, "observations": 0,
-                             "directional_accuracy_pct": None, "mean_forward_return_pct": None,
-                             "median_forward_return_pct": None})
+                             "directional_accuracy_pct": None, "mean_signed_return_pct": None,
+                             "median_signed_return_pct": None})
                 continue
+            signed_returns = sample[col] * signed_direction
             rows.append({"model": name, "horizon_min": horizon, "observations": len(sample),
-                         "directional_accuracy_pct": (sample[col] > 0).mean() * 100.0,
-                         "mean_forward_return_pct": sample[col].mean(),
-                         "median_forward_return_pct": sample[col].median()})
+                         "directional_accuracy_pct": (signed_returns > 0).mean() * 100.0,
+                         "mean_signed_return_pct": signed_returns.mean(),
+                         "median_signed_return_pct": signed_returns.median()})
     return pd.DataFrame(rows)
 
 
