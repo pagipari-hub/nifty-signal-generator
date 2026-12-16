@@ -38,6 +38,8 @@ def build_pressure_frame(candles: pd.DataFrame, weights: pd.DataFrame,
     for col in ("high", "low", "close", "volume"):
         df[col] = pd.to_numeric(df[col], errors="raise")
     df = df[df.symbol.isin(set(w.symbol))].copy()
+    if df.duplicated(["symbol", "timestamp"]).any():
+        raise ValueError("Duplicate symbol/timestamp candle rows detected")
     if df.empty:
         raise ValueError("No candle symbols match the 50-constituent weights file")
     df["session"] = df.timestamp.dt.date
@@ -72,7 +74,10 @@ def build_pressure_frame(candles: pd.DataFrame, weights: pd.DataFrame,
     if result.empty:
         return result
     result = result.sort_values("timestamp").reset_index(drop=True)
-    result["pressure_change_5m"] = result.groupby("session").weighted_pressure_pct.diff(5)
+    pressure_lookup = result.set_index("timestamp")["weighted_pressure_pct"]
+    prior = result["timestamp"] - pd.Timedelta(minutes=5)
+    result["pressure_change_5m"] = prior.map(pressure_lookup)
+    result["pressure_change_5m"] = result["weighted_pressure_pct"] - result["pressure_change_5m"]
     return result
 
 
