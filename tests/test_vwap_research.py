@@ -31,5 +31,28 @@ class VWAPResearchTests(unittest.TestCase):
         result = add_forward_returns(pressure, nifty, horizons=(5,))
         self.assertAlmostEqual(result.iloc[0]["fwd_5m_pct"], 5.0)
 
+    def test_date_effective_weights_are_required_for_each_session(self):
+        rows = []
+        for day in ["2026-12-01", "2026-12-02"]:
+            for i in range(50):
+                rows.append({"timestamp": pd.Timestamp(day + " 09:15"),
+                             "symbol": f"S{i:02d}", "high": 101, "low": 99,
+                             "close": 100, "volume": 100})
+        dated = self.weights.copy()
+        dated["effective_date"] = "2026-12-01"
+        with self.assertRaisesRegex(ValueError, "Missing date-effective"):
+            build_pressure_frame(pd.DataFrame(rows), dated)
+
+    def test_date_effective_weight_snapshots_validate_each_date(self):
+        dated = self.weights.copy()
+        dated["effective_date"] = "2026-12-01"
+        doubled = dated.copy()
+        doubled["effective_date"] = "2026-12-02"
+        combined = pd.concat([dated, doubled], ignore_index=True)
+        self.assertEqual(len(combined), 100)
+        bad = combined.drop(combined.index[-1])
+        with self.assertRaisesRegex(ValueError, "exactly 50"):
+            build_pressure_frame(pd.DataFrame(), bad)
+
 if __name__ == "__main__":
     unittest.main()
