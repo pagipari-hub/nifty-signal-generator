@@ -3,7 +3,10 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import pandas as pd
-from engine import build_pressure_frame, add_forward_returns
+try:
+    from .engine import build_pressure_frame, add_forward_returns
+except ImportError:  # direct script execution from the repository root
+    from engine import build_pressure_frame, add_forward_returns
 
 
 def summarize(frame: pd.DataFrame, horizons=(5, 10, 15, 30)) -> pd.DataFrame:
