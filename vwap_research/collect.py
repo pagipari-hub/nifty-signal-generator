@@ -55,11 +55,20 @@ def main():
     if end_date < start_date or (end_date - start_date).days > 29:
         raise SystemExit("Angel One ONE_MINUTE history window must be chronological and <=30 calendar days")
     weights = pd.read_csv(args.weights)
-    if not {"symbol", "weight"}.issubset(weights.columns) or len(weights) != 50:
-        raise SystemExit("Weights file must contain exactly 50 rows with symbol,weight columns")
-    symbols = weights.symbol.astype(str).str.strip().str.upper().tolist()
-    if len(set(symbols)) != 50:
-        raise SystemExit("Weights file contains duplicate symbols")
+    if not {"symbol", "weight"}.issubset(weights.columns):
+        raise SystemExit("Weights file must contain symbol,weight columns")
+    weights["symbol"] = weights.symbol.astype(str).str.strip().str.upper()
+    weights["weight"] = pd.to_numeric(weights.weight, errors="raise")
+    if "effective_date" in weights.columns:
+        weights["effective_date"] = pd.to_datetime(weights.effective_date, errors="raise").dt.date.astype(str)
+        if weights.duplicated(["effective_date", "symbol"]).any():
+            raise SystemExit("Weights file contains duplicate symbols within an effective_date")
+        counts = weights.groupby("effective_date").symbol.nunique()
+        if not counts.eq(50).all():
+            raise SystemExit("Every effective_date snapshot must contain exactly 50 unique symbols")
+    elif len(weights) != 50 or weights.symbol.nunique() != 50:
+        raise SystemExit("Static weights file must contain exactly 50 unique symbols")
+    symbols = sorted(weights.symbol.unique().tolist())
     start = dt.datetime.combine(start_date, dt.time(9, 15))
     end = dt.datetime.combine(end_date, dt.time(15, 30))
     out = Path(args.out); out.mkdir(parents=True, exist_ok=True)
