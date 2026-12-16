@@ -52,7 +52,7 @@ class VWAPResearchTests(unittest.TestCase):
         self.assertEqual(len(combined), 100)
         bad = combined.drop(combined.index[-1])
         with self.assertRaisesRegex(ValueError, "exactly 50"):
-            build_pressure_frame(pd.DataFrame(), bad)
+            build_pressure_frame(pd.DataFrame(columns=["timestamp", "symbol", "high", "low", "close", "volume"]), bad)
 
 if __name__ == "__main__":
     unittest.main()
