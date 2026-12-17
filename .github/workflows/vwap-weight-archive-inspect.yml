@@ -14,30 +14,51 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Inspect official monthly reports page for real ZIP links
+      - name: Fetch official monthly reports page with bounded host fallback
         shell: bash
         run: |
           set -euo pipefail
-          curl --http1.1 -fLsS --connect-timeout 10 --max-time 30 \
-            'https://niftyindices.com/reports/monthly-reports' \
-            -o monthly-reports.html
+          urls=(
+            'https://www.niftyindices.com/reports/monthly-reports'
+            'https://niftyindices.com/reports/monthly-reports'
+          )
+          fetched=0
+          for url in "${urls[@]}"; do
+            echo "Trying official source: $url"
+            if curl --http1.1 -fLsS --retry 2 --retry-all-errors --retry-delay 3 \
+              --connect-timeout 15 --max-time 60 "$url" -o monthly-reports.html; then
+              echo "Fetched official reports page from $url"
+              fetched=1
+              break
+            fi
+          done
+          if [[ "$fetched" -ne 1 ]]; then
+            echo "::error::Both official Nifty Indices page hosts failed after bounded retries."
+            exit 1
+          fi
           python - <<'PY'
           from pathlib import Path
           import re
           html = Path("monthly-reports.html").read_text(errors="replace")
-          urls = sorted(set(re.findall(r'''(?:href|src)=["']([^"']+)["']''', html, re.I)))
-          matches = [u for u in urls if ".zip" in u.lower() or
-                     any(k in u.lower() for k in ("weightage", "capitalisation", "monthly"))]
-          print("Official page fetched successfully.")
-          print(f"Found {len(urls)} href/src references; relevant archive/report references:")
-          for u in matches:
+          refs = sorted(set(re.findall(r'''(?:href|src)=[\"']([^\"']+)[\"']''', html, re.I)))
+          scripts = [u for u in refs if ".js" in u.lower()]
+          print(f"HTML bytes: {len(html)}")
+          print("JavaScript assets:")
+          for u in scripts:
               print(u)
-          if not matches:
-              print("No direct archive href found in server-rendered HTML.")
-              for term in ("weightage", "capitalisation", ".zip", "api/"):
-                  positions = [m.start() for m in re.finditer(re.escape(term), html, re.I)]
-                  print(f"\nOccurrences of {term}: {len(positions)}")
-                  for pos in positions[:5]:
-                      print(html[max(0, pos-180):pos+300].replace("\\n", " "))
+          terms = ("weightage", "capitalisation", "indices_data", "archive", "monthlyreport", ".zip")
+          print("Relevant embedded HTML/JS references:")
+          found = 0
+          for term in terms:
+              positions = [m.start() for m in re.finditer(re.escape(term), html, re.I)]
+              if positions:
+                  found += len(positions)
+                  print(f"\n[{term}] occurrences={len(positions)}")
+                  for pos in positions[:8]:
+                      print(html[max(0, pos-220):pos+420].replace("\\n", " "))
+          print(f"Total relevant references: {found}")
+          if not found:
+              raise SystemExit("Page loaded but no archive metadata was present in server-rendered HTML; inspect listed JS assets next.")
           PY
