@@ -133,6 +133,25 @@ def main():
     lock = threading.Lock()
     bars = {}
     previous_volume = {}
+    # The afternoon job restores the morning artifact in the same output folder.
+    # Seed cumulative VWAP and day-volume baselines so the session does not reset at 12:15.
+    if tick_path.exists():
+        with tick_path.open(newline="", encoding="utf-8") as source:
+            for row in csv.DictReader(source):
+                try:
+                    seed_time = dt.datetime.fromisoformat(row["timestamp_ist"])
+                    if seed_time.date() != dt.datetime.now(IST).date():
+                        continue
+                    seed_symbol = row["symbol"].strip().upper()
+                    seed_token = row["token"]
+                    bias_engine.update(
+                        seed_symbol, seed_time, float(row["ltp"]),
+                        int(row.get("volume_delta") or 0),
+                    )
+                    previous_volume[seed_token] = int(row.get("volume_day") or 0)
+                except (KeyError, TypeError, ValueError):
+                    continue
+        print(f"Restored morning VWAP state from {tick_path}", flush=True)
     stats = {"ticks": 0, "last_log": 0.0, "symbols": set(), "errors": []}
     stopped = threading.Event()
 
