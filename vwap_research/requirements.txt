@@ -3,3 +3,4 @@ pyotp>=2.9
 requests>=2.31
 smartapi-python>=1.5
 logzero>=1.7
+websocket-client>=1.8
