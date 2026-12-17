@@ -1,0 +1,91 @@
+name: VWAP research data collection
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_date:
+        description: "First session date (YYYY-MM-DD)"
+        required: true
+        type: string
+      end_date:
+        description: "Last session date (YYYY-MM-DD)"
+        required: true
+        type: string
+      weights_path:
+        description: "Path to official monthly Nifty 50 weights CSV in the repository"
+        required: true
+        default: "vwap_research/data/weights.csv"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout research branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/vwap-constituent-pressure-research
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install collector dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r vwap_research/requirements.txt
+
+      - name: Validate official weights file
+        env:
+          WEIGHTS_PATH: ${{ inputs.weights_path }}
+        run: |
+          test -s "$WEIGHTS_PATH" || {
+            echo "::error::Weights file not found: $WEIGHTS_PATH"
+            exit 1
+          }
+          python - "$WEIGHTS_PATH" <<'PY'
+          import sys
+          import pandas as pd
+          p = sys.argv[1]
+          df = pd.read_csv(p)
+          required = {"symbol", "weight"}
+          if not required.issubset(df.columns):
+              raise SystemExit("CSV must contain symbol,weight columns")
+          if "effective_date" not in df.columns:
+              raise SystemExit("Historical research requires official monthly snapshots with effective_date; static weights are not accepted.")
+          df["symbol"] = df["symbol"].astype(str).str.strip().str.upper()
+          df["weight"] = pd.to_numeric(df["weight"], errors="raise")
+          df["effective_date"] = pd.to_datetime(df["effective_date"], errors="raise").dt.date
+          counts = df.groupby("effective_date").symbol.nunique()
+          if not counts.eq(50).all():
+              raise SystemExit(f"Every monthly snapshot must contain 50 unique symbols: {counts.to_dict()}")
+          if df.duplicated(["effective_date", "symbol"]).any():
+              raise SystemExit("Duplicate symbol within a monthly snapshot")
+          print(f"Validated {len(counts)} official monthly snapshot(s)")
+          PY
+
+      - name: Collect one-minute candles using existing repository secrets
+        env:
+          ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
+          ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD }}
+          ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+          ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
+        run: |
+          python vwap_research/collect.py \
+            --weights "${{ inputs.weights_path }}" \
+            --start "${{ inputs.start_date }}" \
+            --end "${{ inputs.end_date }}" \
+            --out vwap_research/output
+
+      - name: Upload research data artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vwap-research-${{ inputs.start_date }}-to-${{ inputs.end_date }}
+          path: vwap_research/output/
+          if-no-files-found: error
+          retention-days: 14
