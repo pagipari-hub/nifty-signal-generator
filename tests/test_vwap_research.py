@@ -1,6 +1,8 @@
 import unittest
+from datetime import datetime, timedelta, timezone
 import pandas as pd
 from vwap_research.engine import build_pressure_frame, add_forward_returns
+from vwap_research.live_bias import LiveBias
 
 class VWAPResearchTests(unittest.TestCase):
     def setUp(self):
@@ -53,6 +55,41 @@ class VWAPResearchTests(unittest.TestCase):
         bad = combined.drop(combined.index[-1])
         with self.assertRaisesRegex(ValueError, "exactly 50"):
             build_pressure_frame(pd.DataFrame(columns=["timestamp", "symbol", "high", "low", "close", "volume"]), bad)
+
+    def test_live_bias_reports_bullish_when_pressure_and_breadth_agree(self):
+        engine = LiveBias(self.weights)
+        start = datetime(2026, 12, 17, 9, 15, tzinfo=timezone.utc)
+        for i in range(50):
+            symbol = f"S{i:02d}"
+            engine.update(symbol, start, 100.0, 100)
+            engine.update(symbol, start + timedelta(minutes=1), 101.0, 0)
+        result = engine.snapshot(start + timedelta(minutes=1))
+        self.assertEqual(result["bias"], "BULLISH")
+        self.assertEqual(result["constituents"], 50)
+        self.assertAlmostEqual(result["breadth_pct"], 100.0)
+        self.assertGreater(result["weighted_pressure_pct"], 0.0)
+
+    def test_live_bias_fails_closed_below_coverage_gate(self):
+        engine = LiveBias(self.weights)
+        stamp = datetime(2026, 12, 17, 9, 15, tzinfo=timezone.utc)
+        for i in range(20):
+            engine.update(f"S{i:02d}", stamp, 100.0, 100)
+        result = engine.snapshot(stamp)
+        self.assertEqual(result["bias"], "UNAVAILABLE")
+        self.assertLess(result["constituents"], 45)
+
+    def test_live_bias_reports_five_minute_pressure_change(self):
+        engine = LiveBias(self.weights)
+        start = datetime(2026, 12, 17, 9, 15, tzinfo=timezone.utc)
+        for i in range(50):
+            engine.update(f"S{i:02d}", start, 100.0, 100)
+        engine.snapshot(start)
+        later = start + timedelta(minutes=5)
+        for i in range(50):
+            engine.update(f"S{i:02d}", later, 102.0, 100)
+        result = engine.snapshot(later)
+        self.assertIsNotNone(result["pressure_change_5m_pct"])
+        self.assertGreater(result["pressure_change_5m_pct"], 0.0)
 
 if __name__ == "__main__":
     unittest.main()
