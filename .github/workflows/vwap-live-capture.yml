@@ -134,7 +134,8 @@ jobs:
           start = (now + timedelta(minutes=1)).replace(second=0, microsecond=0)
           if start >= end:
               raise SystemExit("Too little market time remains for a useful capture.")
-          with open("$GITHUB_OUTPUT", "a", encoding="utf-8") as output:
+          import os
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f"start_time={start:%H:%M}\n")
           print(f"Capture window: {start:%H:%M}–15:30 IST")
           PY
