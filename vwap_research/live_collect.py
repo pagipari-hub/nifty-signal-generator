@@ -15,6 +15,11 @@ import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+try:
+    from .live_bias import LiveBias
+except ImportError:  # direct script execution
+    from live_bias import LiveBias
+
 # When executed as `python vwap_research/live_collect.py`, Python puts the
 # vwap_research directory (not the repository root) on sys.path. The shared
 # Angel One client lives at the repository root, so add that root explicitly.
@@ -119,6 +124,10 @@ def main():
 
     tick_path = out / "ticks.csv"
     bar_path = out / "candles_1m.csv"
+    bias_path = out / "live_bias.csv"
+    bias_engine = LiveBias(weights)
+    bias_fields = ["timestamp", "constituents", "weight_coverage_pct", "weighted_pressure_pct", "breadth_pct", "weighted_breadth_pct", "pressure_change_5m_pct", "bias", "reason"]
+    last_bias_minute = None
     tick_fields = ["exchange_timestamp", "timestamp_ist", "symbol", "token", "ltp", "volume_day", "volume_delta"]
     bar_fields = ["timestamp", "symbol", "open", "high", "low", "close", "volume", "weight_effective_date"]
     lock = threading.Lock()
@@ -154,6 +163,22 @@ def main():
                 previous_volume[token] = volume_day
                 stats["ticks"] += 1
                 stats["symbols"].add(symbol)
+                bias_engine.update(symbol, stamp, ltp, delta)
+                bias_minute = stamp.replace(second=0, microsecond=0)
+                if last_bias_minute != bias_minute:
+                    bias = bias_engine.snapshot(stamp)
+                    append_csv(bias_path, bias_fields, bias)
+                    last_bias_minute = bias_minute
+                    print(
+                        "LIVE BIAS: "
+                        f"{bias[\"bias\"]} | pressure={bias[\"weighted_pressure_pct\"]} "
+                        f"| breadth={bias[\"breadth_pct\"]} "
+                        f"| weighted_breadth={bias[\"weighted_breadth_pct\"]} "
+                        f"| coverage={bias[\"constituents\"]}/50 "
+                        f"({bias[\"weight_coverage_pct\"]:.1f}%) "
+                        f"| 5m_change={bias[\"pressure_change_5m_pct\"]}",
+                        flush=True,
+                    )
                 append_csv(tick_path, tick_fields, {
                     "exchange_timestamp": exchange_ms,
                     "timestamp_ist": stamp.isoformat(),
