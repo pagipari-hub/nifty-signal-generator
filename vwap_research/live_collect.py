@@ -185,6 +185,7 @@ def main():
                         [sys.executable, str(uploader), str(snapshot_dir)],
                         cwd=str(REPO_ROOT), env=os.environ.copy(),
                         text=True, capture_output=True, check=True,
+                        timeout=90,
                     )
                     print("PERIODIC DRIVE SYNC OK: " + result.stdout.strip(), flush=True)
             except Exception as exc:
@@ -197,6 +198,8 @@ def main():
 
     def on_data(wsapp, message):
         nonlocal last_bias_snapshot
+        if stopped.is_set():
+            return
         try:
             token = str(message.get("token", ""))
             symbol = token_to_symbol.get(token)
@@ -304,8 +307,17 @@ def main():
     sws.on_error = on_error
     sws.on_close = on_close
 
+    def stop_capture():
+        """Stop accepting ticks and close the socket at the configured session end."""
+        stopped.set()
+        print(f"Capture deadline reached ({end.isoformat()}); closing WebSocket.", flush=True)
+        try:
+            sws.close_connection()
+        except Exception as exc:
+            print(f"WebSocket close request raised: {exc!r}", file=sys.stderr, flush=True)
+
     seconds = max(0, (end - dt.datetime.now(IST)).total_seconds())
-    timer = threading.Timer(seconds, sws.close_connection)
+    timer = threading.Timer(seconds, stop_capture)
     timer.daemon = True
     timer.start()
     sync_thread = threading.Thread(target=periodic_drive_sync, name="periodic-drive-sync", daemon=True)
@@ -316,7 +328,11 @@ def main():
     finally:
         timer.cancel()
         stopped.set()
-        sync_thread.join()
+        # Drive sync subprocesses have a 90s hard timeout. Do not let a stuck
+        # uploader hold the collector/job open indefinitely after market close.
+        sync_thread.join(timeout=100)
+        if sync_thread.is_alive():
+            print("WARNING: Drive sync thread did not stop within 100s; continuing finalization.", file=sys.stderr, flush=True)
         with lock:
             for key, bar in list(bars.items()):
                 flush_bar(key, bar)
