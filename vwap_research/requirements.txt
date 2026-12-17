@@ -1,0 +1,9 @@
+pandas>=2.0
+pyotp>=2.9
+requests>=2.31
+smartapi-python>=1.5
+logzero>=1.7
+websocket-client>=1.8
+google-api-python-client>=2.150
+google-auth>=2.35
+google-auth-oauthlib>=1.2

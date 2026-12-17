@@ -1,0 +1,63 @@
+name: Probe official Nifty monthly weight archive
+
+on:
+  push:
+    branches:
+      - feature/vwap-constituent-pressure-research
+    paths:
+      - '.github/workflows/vwap-weight-archive-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch and validate official November 2026 archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          url='https://www.niftyindices.com/Indices_-_Market_Capitalisation_and_Weightage/indices_dataNov2026.zip'
+          echo "Source: $url"
+          curl --http1.1 -fLsS --retry 2 --retry-all-errors --retry-delay 2 --connect-timeout 15 --max-time 90 \
+            -H 'User-Agent: Mozilla/5.0' -H 'Referer: https://www.niftyindices.com/reports/monthly-reports' \
+            "$url" -o official_nifty_monthly_weights.zip
+          python - <<'PY'
+          from pathlib import Path
+          import zipfile
+          p = Path("official_nifty_monthly_weights.zip")
+          if not zipfile.is_zipfile(p):
+              raise SystemExit("Official URL did not return a ZIP archive")
+          with zipfile.ZipFile(p) as z:
+              names = z.namelist()
+              print(f"ZIP bytes: {p.stat().st_size}")
+              print(f"Archive members: {len(names)}")
+              for name in names:
+                  print(name)
+              selected = [n for n in names if Path(n).name.lower() == "nifty_50_nov2026.pdf"]
+              if len(selected) != 1:
+                  raise SystemExit(f"Expected exactly one NIFTY_50_Nov2026.pdf; found {selected}")
+              data = z.read(selected[0])
+              if not data.startswith(b"%PDF"):
+                  raise SystemExit("NIFTY 50 archive member is not a PDF")
+              Path("NIFTY_50_Nov2026.pdf").write_bytes(data)
+              print(f"Validated official Nifty 50 PDF: {selected[0]} ({len(data)} bytes)")
+          PY
+      - name: Inspect the full Nifty 50 weight table
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq poppler-utils
+          pdftotext -layout NIFTY_50_Nov2026.pdf nifty50_weights.txt
+          cat nifty50_weights.txt
+      - name: Preserve official source files
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-nifty-weight-archive-nov-2026
+          path: |
+            official_nifty_monthly_weights.zip
+            NIFTY_50_Nov2026.pdf
+            nifty50_weights.txt
+          retention-days: 14

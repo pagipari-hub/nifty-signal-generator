@@ -1,0 +1,23 @@
+name: VWAP research tests
+on:
+  push:
+    paths:
+      - 'vwap_research/**'
+      - 'tests/test_vwap_research.py'
+      - '.github/workflows/vwap-research-tests.yml'
+  pull_request:
+    paths:
+      - 'vwap_research/**'
+      - 'tests/test_vwap_research.py'
+      - '.github/workflows/vwap-research-tests.yml'
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r vwap_research/requirements.txt
+      - run: python -m compileall -q vwap_research
+      - run: python -m unittest discover -s tests -p 'test_vwap_research.py' -v
