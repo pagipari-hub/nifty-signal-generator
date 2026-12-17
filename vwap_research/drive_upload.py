@@ -25,6 +25,7 @@ CATEGORY_BY_FILE = {
     "ticks.csv": "Live_Ticks",
     "candles_1m.csv": "One_Minute_Candles",
     "live_pressure.csv": "Live_Pressure",
+    "live_bias.csv": "Live_Pressure",
 }
 STATUS_PREFIX = "live_status_"
 
