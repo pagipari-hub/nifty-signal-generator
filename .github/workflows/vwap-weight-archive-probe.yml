@@ -1,0 +1,53 @@
+name: Probe official Nifty monthly weight archive
+
+on:
+  push:
+    branches:
+      - feature/vwap-constituent-pressure-research
+    paths:
+      - '.github/workflows/vwap-weight-archive-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch November 2026 official archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          url='https://www.niftyindices.com/Indices_-_Market_Capitalisation_and_Weightage/indices_dataNov2026.zip'
+          echo "Source: $url"
+          curl --http1.1 -fLsS --retry 2 --retry-all-errors --retry-delay 2 --connect-timeout 15 --max-time 90 \
+            -H 'User-Agent: Mozilla/5.0' -H 'Referer: https://www.niftyindices.com/reports/monthly-reports' \
+            "$url" -o official_nifty_monthly_weights.zip
+          python - <<'PY'
+          from pathlib import Path
+          import zipfile
+          p = Path("official_nifty_monthly_weights.zip")
+          if not zipfile.is_zipfile(p):
+              raise SystemExit("Official URL did not return a ZIP archive")
+          with zipfile.ZipFile(p) as z:
+              names = z.namelist()
+              print(f"ZIP bytes: {p.stat().st_size}")
+              print(f"Archive members: {len(names)}")
+              for name in names:
+                  print(name)
+              selected = [n for n in names if "nifty 50" in n.lower() or "nifty50" in n.lower()]
+              if not selected:
+                  raise SystemExit("Archive downloaded but contains no clearly named Nifty 50 file")
+              print("Nifty 50 candidate members:")
+              for name in selected:
+                  info = z.getinfo(name)
+                  print(f"{name} | {info.file_size} bytes")
+          PY
+      - name: Preserve official source archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-nifty-weight-archive-nov-2026
+          path: official_nifty_monthly_weights.zip
+          retention-days: 14
