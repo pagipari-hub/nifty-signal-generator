@@ -31,6 +31,37 @@ The four comparisons are weighted pressure, equal-weight breadth, pressure plus 
 - Exclude the final horizon minutes of each session so forward returns never cross the close.
 
 
+## Live intraday bias
+
+The live collector also writes `live_bias.csv` and prints one bias line per
+minute to the Actions log. The calculation uses the official dated constituent
+weights and a per-stock cumulative VWAP estimated from SNAP_QUOTE LTP multiplied
+by increments in day traded volume. This is a trade-volume-weighted live proxy;
+it is not the exchange's official VWAP. The first volume snapshot establishes
+the baseline, so volume traded before the first received quote is not included.
+
+A reading is available only with at least 45 fresh constituents and at least
+90% of total index weight represented. Quotes older than 120 seconds and stocks
+without any observed positive volume increment are excluded. Pressure and both
+breadth measures are normalized to the observed constituent weight coverage.
+
+- **BULLISH**: weighted pressure is positive and both equal-weight and
+  weight-adjusted breadth are above 50%.
+- **BEARISH**: weighted pressure is negative and both breadth measures are
+  below 50%.
+- **MIXED**: coverage is adequate but those measures do not all agree.
+- **UNAVAILABLE**: constituent count or weight coverage is below the data gate.
+
+The five-minute pressure change is populated only when a valid reading exists
+at the exact five-minute prior timestamp. It is blank otherwise. These labels
+are descriptive live bias, not calibrated probabilities, trade entries, or
+recommendations. The morning tick artifact is replayed by the afternoon job to
+continue the same session VWAP rather than resetting at midday.
+
+The live readings are archived under `Live_Pressure/YYYY-MM-DD/live_bias.csv`
+in Google Drive when Drive credentials are available, and also in the GitHub
+Actions capture artifact.
+
 ## Google Drive archive (optional)
 
 The live-capture workflow can archive each completed segment to a Google Drive
