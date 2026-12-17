@@ -15,6 +15,13 @@ import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+# When executed as `python vwap_research/live_collect.py`, Python puts the
+# vwap_research directory (not the repository root) on sys.path. The shared
+# Angel One client lives at the repository root, so add that root explicitly.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 import angelone_client as ac
 from SmartApi.smartWebSocketV2 import SmartWebSocketV2
 
