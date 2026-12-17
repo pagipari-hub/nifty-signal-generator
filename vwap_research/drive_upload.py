@@ -114,8 +114,22 @@ def category_for(path: Path) -> str:
 
 
 def main() -> int:
+    if len(sys.argv) == 2 and sys.argv[1] == "--check":
+        service = build("drive", "v3", credentials=credentials_from_environment(), cache_discovery=False)
+        # A Drive API request verifies the OAuth token and its actual access.
+        service.about().get(fields="user").execute()
+        root_id = ensure_folder(service, ROOT_NAME)
+        print(json.dumps({
+            "drive_connection": "ok",
+            "drive_root": ROOT_NAME,
+            "root_folder_id": root_id,
+        }, indent=2), flush=True)
+        return 0
+
     if len(sys.argv) != 2:
-        raise SystemExit("Usage: python vwap_research/drive_upload.py <capture-output-directory>")
+        raise SystemExit(
+            "Usage: python vwap_research/drive_upload.py <capture-output-directory> | --check"
+        )
     output_dir = Path(sys.argv[1])
     if not output_dir.is_dir():
         raise RuntimeError(f"Capture output directory does not exist: {output_dir}")
