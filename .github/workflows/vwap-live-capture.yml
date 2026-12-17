@@ -6,6 +6,7 @@ on:
       - feature/vwap-constituent-pressure-research
     paths:
       - 'vwap_research/live_collect.py'
+      - 'vwap_research/requirements.txt'
       - '.github/workflows/vwap-live-capture.yml'
   schedule:
     - cron: '40 3 * * 1-5'
