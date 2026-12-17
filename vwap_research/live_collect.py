@@ -9,7 +9,10 @@ import csv
 import datetime as dt
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -92,6 +95,8 @@ def main():
     p.add_argument("--out", default="vwap_research/live_output")
     p.add_argument("--start-time", default="09:15")
     p.add_argument("--end-time", default="12:15")
+    p.add_argument("--drive-sync-interval-seconds", type=int, default=300,
+                   help="Periodic Google Drive snapshot interval (default: 300 seconds)")
     args = p.parse_args()
 
     import pandas as pd
@@ -126,9 +131,9 @@ def main():
     bar_path = out / "candles_1m.csv"
     bias_path = out / "live_bias.csv"
     bias_engine = LiveBias(weights)
-    bias_fields = ["timestamp", "constituents", "weight_coverage_pct", "weighted_pressure_pct", "breadth_pct", "weighted_breadth_pct", "pressure_change_5m_pct", "bias", "reason"]
+    bias_fields = ["timestamp", "nifty50_spot_ltp", "nifty50_spot_timestamp", "constituents", "weight_coverage_pct", "weighted_pressure_pct", "breadth_pct", "weighted_breadth_pct", "pressure_change_5m_pct", "bias", "reason"]
     last_bias_snapshot = 0.0
-    bias_snapshot_interval = 15.0
+    bias_snapshot_interval = 60.0
     tick_fields = ["exchange_timestamp", "timestamp_ist", "symbol", "token", "ltp", "volume_day", "volume_delta"]
     bar_fields = ["timestamp", "symbol", "open", "high", "low", "close", "volume", "weight_effective_date"]
     lock = threading.Lock()
@@ -154,7 +159,36 @@ def main():
                     continue
         print(f"Restored morning VWAP state from {tick_path}", flush=True)
     stats = {"ticks": 0, "last_log": 0.0, "symbols": set(), "errors": []}
+    index_quote = {"ltp": None, "timestamp": None}
     stopped = threading.Event()
+
+    def periodic_drive_sync():
+        """Upload consistent file snapshots every five minutes without blocking ticks."""
+        if not (os.environ.get("GOOGLE_OAUTH_CLIENT_JSON") and os.environ.get("GOOGLE_DRIVE_TOKEN_JSON")):
+            print("Periodic Drive sync disabled: OAuth secrets are not configured; final workflow upload remains enabled.", flush=True)
+            return
+        interval = max(60, int(args.drive_sync_interval_seconds))
+        uploader = REPO_ROOT / "vwap_research" / "drive_upload.py"
+        while not stopped.wait(interval):
+            try:
+                with tempfile.TemporaryDirectory(prefix=".vwap_drive_sync_", dir=str(out.parent)) as temp_dir:
+                    snapshot_dir = Path(temp_dir) / "capture"
+                    snapshot_dir.mkdir()
+                    # Every writer uses this lock, so the copied CSVs are internally consistent.
+                    with lock:
+                        for source in (tick_path, bar_path, bias_path):
+                            if source.exists():
+                                shutil.copy2(source, snapshot_dir / source.name)
+                    if not any(snapshot_dir.iterdir()):
+                        continue
+                    result = subprocess.run(
+                        [sys.executable, str(uploader), str(snapshot_dir)],
+                        cwd=str(REPO_ROOT), env=os.environ.copy(),
+                        text=True, capture_output=True, check=True,
+                    )
+                    print("PERIODIC DRIVE SYNC OK: " + result.stdout.strip(), flush=True)
+            except Exception as exc:
+                print(f"PERIODIC DRIVE SYNC FAILED (capture continues): {exc!r}", file=sys.stderr, flush=True)
 
     def flush_bar(key, bar):
         row = dict(bar)
@@ -179,6 +213,9 @@ def main():
                 return
             volume_day = int(message.get("volume_trade_for_the_day") or 0)
             with lock:
+                if symbol == "NIFTY50":
+                    index_quote["ltp"] = round(ltp, 2)
+                    index_quote["timestamp"] = stamp.isoformat()
                 old_volume = previous_volume.get(token)
                 delta = max(0, volume_day - old_volume) if old_volume is not None else 0
                 previous_volume[token] = volume_day
@@ -191,6 +228,10 @@ def main():
                 now = time.time()
                 if now - last_bias_snapshot >= bias_snapshot_interval:
                     bias = bias_engine.snapshot(stamp)
+                    index_time = dt.datetime.fromisoformat(index_quote["timestamp"]) if index_quote["timestamp"] else None
+                    index_age = (stamp - index_time).total_seconds() if index_time else None
+                    bias["nifty50_spot_ltp"] = index_quote["ltp"] if index_age is not None and 0 <= index_age <= 120 else None
+                    bias["nifty50_spot_timestamp"] = index_quote["timestamp"] if bias["nifty50_spot_ltp"] is not None else None
                     append_csv(bias_path, bias_fields, bias)
                     last_bias_snapshot = now
                     print(
@@ -267,11 +308,15 @@ def main():
     timer = threading.Timer(seconds, sws.close_connection)
     timer.daemon = True
     timer.start()
-    print(f"Starting live capture until {end.isoformat()} | weights effective {effective_date}", flush=True)
+    sync_thread = threading.Thread(target=periodic_drive_sync, name="periodic-drive-sync", daemon=True)
+    sync_thread.start()
+    print(f"Starting live capture until {end.isoformat()} | weights effective {effective_date} | Drive sync every {args.drive_sync_interval_seconds}s", flush=True)
     try:
         sws.connect()
     finally:
         timer.cancel()
+        stopped.set()
+        sync_thread.join()
         with lock:
             for key, bar in list(bars.items()):
                 flush_bar(key, bar)
