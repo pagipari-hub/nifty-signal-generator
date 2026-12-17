@@ -142,6 +142,7 @@ def main():
         append_csv(bar_path, bar_fields, row)
 
     def on_data(wsapp, message):
+        nonlocal last_bias_minute
         try:
             token = str(message.get("token", ""))
             symbol = token_to_symbol.get(token)
@@ -171,12 +172,12 @@ def main():
                     last_bias_minute = bias_minute
                     print(
                         "LIVE BIAS: "
-                        f"{bias[\"bias\"]} | pressure={bias[\"weighted_pressure_pct\"]} "
-                        f"| breadth={bias[\"breadth_pct\"]} "
-                        f"| weighted_breadth={bias[\"weighted_breadth_pct\"]} "
-                        f"| coverage={bias[\"constituents\"]}/50 "
-                        f"({bias[\"weight_coverage_pct\"]:.1f}%) "
-                        f"| 5m_change={bias[\"pressure_change_5m_pct\"]}",
+                        f"{bias['bias']} | pressure={bias['weighted_pressure_pct']} "
+                        f"| breadth={bias['breadth_pct']} "
+                        f"| weighted_breadth={bias['weighted_breadth_pct']} "
+                        f"| coverage={bias['constituents']}/50 "
+                        f"({bias['weight_coverage_pct']:.1f}%) "
+                        f"| 5m_change={bias['pressure_change_5m_pct']}",
                         flush=True,
                     )
                 append_csv(tick_path, tick_fields, {
