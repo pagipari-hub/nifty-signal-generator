@@ -6,6 +6,7 @@ on:
       - feature/vwap-constituent-pressure-research
     paths:
       - 'vwap_research/live_collect.py'
+      - 'vwap_research/live_bias.py'
       - 'vwap_research/drive_upload.py'
       - 'vwap_research/drive_authorize.py'
       - 'vwap_research/requirements.txt'
