@@ -29,3 +29,44 @@ The four comparisons are weighted pressure, equal-weight breadth, pressure plus 
 - Reject duplicate symbol/timestamp candles and inspect missing-minute coverage before interpreting results.
 - Do not forward-fill missing constituent candles into a live signal.
 - Exclude the final horizon minutes of each session so forward returns never cross the close.
+
+
+## Google Drive archive (optional)
+
+The live-capture workflow can archive each completed segment to a Google Drive
+folder named `Nifty50_VWAP_Research`. It creates category/date folders
+automatically and updates same-name files on workflow reruns. GitHub Actions
+artifacts remain enabled as a second copy.
+
+### One-time Google authorization
+
+1. In Google Cloud Console, create a project and enable the Google Drive API.
+2. Configure the OAuth consent screen. For a personal Gmail account, choose
+   External and publish the app to Production before relying on long-lived
+   refresh tokens. A Testing-mode external OAuth app may issue refresh tokens
+   that expire after seven days.
+3. Create an OAuth client with application type **Desktop app** and download
+   its client JSON.
+4. On your own computer, install the uploader requirements and run:
+
+   ```bash
+   pip install -r vwap_research/requirements.txt
+   python vwap_research/drive_authorize.py --client-secrets client_secret.json --out token.json
+   ```
+
+   Complete Google's browser consent. The local `token.json` contains a
+   refresh token and must be kept private.
+5. In repository Settings → Secrets and variables → Actions, add:
+   - `GOOGLE_OAUTH_CLIENT_JSON`: complete contents of the downloaded OAuth
+     client JSON file.
+   - `GOOGLE_DRIVE_TOKEN_JSON`: complete contents of the generated token.json.
+6. Rerun the live-capture workflow. If both secrets are present, it creates
+   `Nifty50_VWAP_Research` in the authorized Drive and archives files under
+   `Live_Ticks/YYYY-MM-DD`, `One_Minute_Candles/YYYY-MM-DD`,
+   `Live_Pressure/YYYY-MM-DD`, and `Daily_Summaries/YYYY-MM-DD`.
+
+The OAuth scope is `drive.file`: the uploader only manages files and folders
+created by this app. It does not get broad access to the rest of your Drive.
+Never commit client credentials or token JSON to the repository. If Drive
+credentials are not configured, the workflow continues using GitHub artifacts
+without attempting a Drive upload.
