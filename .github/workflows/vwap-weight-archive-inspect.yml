@@ -1,4 +1,4 @@
-name: Inspect official Nifty 50 monthly weight archives
+name: Discover official Nifty monthly weight archive links
 
 on:
   push:
@@ -15,36 +15,29 @@ jobs:
   inspect:
     runs-on: ubuntu-latest
     steps:
-      - name: Download official NSE Indices monthly archives
+      - name: Inspect official monthly reports page for real ZIP links
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p weight-archives
-          for month in Oct2026 Nov2026; do
-            url="https://www.niftyindices.com/Indices_-_Market_Capitalisation_and_Weightage/indices_data${month}.zip"
-            echo "Downloading $url"
-            curl --http1.1 -fL --retry 3 --retry-delay 3 --retry-all-errors \
-              --connect-timeout 20 --max-time 300 "$url" -o "weight-archives/indices_data${month}.zip"
-            test -s "weight-archives/indices_data${month}.zip"
-          done
+          curl --http1.1 -fLsS --connect-timeout 10 --max-time 30 \
+            'https://niftyindices.com/reports/monthly-reports' \
+            -o monthly-reports.html
           python - <<'PY'
           from pathlib import Path
-          from zipfile import ZipFile
-          for archive in sorted(Path("weight-archives").glob("*.zip")):
-              print(f"\n=== {archive.name} ===")
-              with ZipFile(archive) as z:
-                  for name in z.namelist():
-                      info = z.getinfo(name)
-                      print(f"MEMBER: {name} ({info.file_size} bytes)")
-                      if name.lower().endswith((".csv", ".txt")):
-                          raw = z.read(name).decode("utf-8-sig", errors="replace")
-                          print("PREVIEW:")
-                          print("\n".join(raw.splitlines()[:8]))
+          import re
+          html = Path("monthly-reports.html").read_text(errors="replace")
+          urls = sorted(set(re.findall(r'''(?:href|src)=["']([^"']+)["']''', html, re.I)))
+          matches = [u for u in urls if ".zip" in u.lower() or
+                     any(k in u.lower() for k in ("weightage", "capitalisation", "monthly"))]
+          print("Official page fetched successfully.")
+          print(f"Found {len(urls)} href/src references; relevant archive/report references:")
+          for u in matches:
+              print(u)
+          if not matches:
+              print("No direct archive href found in server-rendered HTML.")
+              for term in ("weightage", "capitalisation", ".zip", "api/"):
+                  positions = [m.start() for m in re.finditer(re.escape(term), html, re.I)]
+                  print(f"\nOccurrences of {term}: {len(positions)}")
+                  for pos in positions[:5]:
+                      print(html[max(0, pos-180):pos+300].replace("\\n", " "))
           PY
-      - name: Upload original official archives for audit
-        uses: actions/upload-artifact@v4
-        with:
-          name: official-nifty-weight-archives-oct-nov-2026
-          path: weight-archives/*.zip
-          if-no-files-found: error
-          retention-days: 14
