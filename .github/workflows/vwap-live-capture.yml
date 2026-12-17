@@ -1,0 +1,153 @@
+name: Nifty 50 live VWAP capture
+
+on:
+  schedule:
+    - cron: '40 3 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Capture mode
+        required: true
+        type: choice
+        options:
+          - capture_now
+          - full_session
+        default: capture_now
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nifty50-live-vwap-capture
+  cancel-in-progress: false
+
+jobs:
+  morning:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode == 'full_session' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 220
+    env:
+      TZ: Asia/Kolkata
+      ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
+      ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD }}
+      ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+      ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
+      GOOGLE_OAUTH_CLIENT_JSON: ${{ secrets.GOOGLE_OAUTH_CLIENT_JSON }}
+      GOOGLE_DRIVE_TOKEN_JSON: ${{ secrets.GOOGLE_DRIVE_TOKEN_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/vwap-constituent-pressure-research
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install live collector dependencies
+        run: pip install -r vwap_research/requirements.txt
+      - name: Login and capture live ticks, 09:15–12:15 IST
+        run: |
+          python -c "import angelone_client as ac; ac.login_with_cache(); print('Angel One session ready for WebSocket feed')"
+          python vwap_research/live_collect.py --weights vwap_research/data/weights.csv --out live_output --start-time 09:15 --end-time 12:15
+      - name: Archive morning capture in Google Drive
+        if: ${{ env.GOOGLE_OAUTH_CLIENT_JSON != '' && env.GOOGLE_DRIVE_TOKEN_JSON != '' }}
+        run: python vwap_research/drive_upload.py live_output
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nifty50-live-morning
+          path: live_output/
+          if-no-files-found: error
+          retention-days: 2
+
+  afternoon:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.mode == 'full_session' }}
+    needs: morning
+    runs-on: ubuntu-latest
+    timeout-minutes: 220
+    env:
+      TZ: Asia/Kolkata
+      ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
+      ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD }}
+      ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+      ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
+      GOOGLE_OAUTH_CLIENT_JSON: ${{ secrets.GOOGLE_OAUTH_CLIENT_JSON }}
+      GOOGLE_DRIVE_TOKEN_JSON: ${{ secrets.GOOGLE_DRIVE_TOKEN_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/vwap-constituent-pressure-research
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install live collector dependencies
+        run: pip install -r vwap_research/requirements.txt
+      - name: Restore morning capture
+        uses: actions/download-artifact@v4
+        with:
+          name: nifty50-live-morning
+          path: live_output
+      - name: Login and capture live ticks, 12:15–15:30 IST
+        run: |
+          python -c "import angelone_client as ac; ac.login_with_cache(); print('Angel One session ready for WebSocket feed')"
+          python vwap_research/live_collect.py --weights vwap_research/data/weights.csv --out live_output --start-time 12:15 --end-time 15:30
+      - name: Archive full-session capture in Google Drive
+        if: ${{ env.GOOGLE_OAUTH_CLIENT_JSON != '' && env.GOOGLE_DRIVE_TOKEN_JSON != '' }}
+        run: python vwap_research/drive_upload.py live_output
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nifty50-live-session
+          path: live_output/
+          if-no-files-found: error
+          retention-days: 14
+
+  capture_now:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'capture_now' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 220
+    env:
+      TZ: Asia/Kolkata
+      ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
+      ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD }}
+      ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+      ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
+      GOOGLE_OAUTH_CLIENT_JSON: ${{ secrets.GOOGLE_OAUTH_CLIENT_JSON }}
+      GOOGLE_DRIVE_TOKEN_JSON: ${{ secrets.GOOGLE_DRIVE_TOKEN_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/vwap-constituent-pressure-research
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install live collector dependencies
+        run: pip install -r vwap_research/requirements.txt
+      - name: Verify Google Drive authorization before capture
+        run: python vwap_research/drive_upload.py --check
+      - name: Set remaining market-session capture window
+        id: window
+        run: |
+          python - <<'PY'
+          from datetime import datetime, timedelta
+          from zoneinfo import ZoneInfo
+          now = datetime.now(ZoneInfo("Asia/Kolkata"))
+          end = now.replace(hour=15, minute=30, second=0, microsecond=0)
+          if now >= end:
+              raise SystemExit("NSE cash session has ended; refusing to start an empty WebSocket capture.")
+          start = (now + timedelta(minutes=1)).replace(second=0, microsecond=0)
+          if start >= end:
+              raise SystemExit("Too little market time remains for a useful capture.")
+          import os
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"start_time={start:%H:%M}\n")
+          print(f"Capture window: {start:%H:%M}–15:30 IST")
+          PY
+      - name: Login and capture live ticks plus live bias
+        run: |
+          python -c "import angelone_client as ac; ac.login_with_cache(); print('Angel One session ready for WebSocket feed')"
+          python vwap_research/live_collect.py --weights vwap_research/data/weights.csv --out live_output --start-time "${{ steps.window.outputs.start_time }}" --end-time 15:30
+      - name: Archive live capture and bias in Google Drive
+        run: python vwap_research/drive_upload.py live_output
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nifty50-live-now
+          path: live_output/
+          if-no-files-found: error
+          retention-days: 14
