@@ -49,7 +49,7 @@ jobs:
           python vwap_research/live_collect.py --weights vwap_research/data/weights.csv --out live_output --start-time 09:15 --end-time 12:15
       - name: Archive morning capture in Google Drive
         if: ${{ env.GOOGLE_OAUTH_CLIENT_JSON != '' && env.GOOGLE_DRIVE_TOKEN_JSON != '' }}
-        run: python vwap_research/drive_upload.py live_output
+        run: timeout 120s python vwap_research/drive_upload.py live_output
       - uses: actions/upload-artifact@v4
         with:
           name: nifty50-live-morning
@@ -90,7 +90,7 @@ jobs:
           python vwap_research/live_collect.py --weights vwap_research/data/weights.csv --out live_output --start-time 12:15 --end-time 15:30
       - name: Archive full-session capture in Google Drive
         if: ${{ env.GOOGLE_OAUTH_CLIENT_JSON != '' && env.GOOGLE_DRIVE_TOKEN_JSON != '' }}
-        run: python vwap_research/drive_upload.py live_output
+        run: timeout 120s python vwap_research/drive_upload.py live_output
       - uses: actions/upload-artifact@v4
         with:
           name: nifty50-live-session
@@ -101,7 +101,7 @@ jobs:
   capture_now:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'capture_now' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 220
+    timeout-minutes: 400
     env:
       TZ: Asia/Kolkata
       ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
@@ -144,7 +144,7 @@ jobs:
           python -c "import angelone_client as ac; ac.login_with_cache(); print('Angel One session ready for WebSocket feed')"
           python vwap_research/live_collect.py --weights vwap_research/data/weights.csv --out live_output --start-time "${{ steps.window.outputs.start_time }}" --end-time 15:30
       - name: Archive live capture and bias in Google Drive
-        run: python vwap_research/drive_upload.py live_output
+        run: timeout 120s python vwap_research/drive_upload.py live_output
       - uses: actions/upload-artifact@v4
         with:
           name: nifty50-live-now
