@@ -127,7 +127,8 @@ def main():
     bias_path = out / "live_bias.csv"
     bias_engine = LiveBias(weights)
     bias_fields = ["timestamp", "constituents", "weight_coverage_pct", "weighted_pressure_pct", "breadth_pct", "weighted_breadth_pct", "pressure_change_5m_pct", "bias", "reason"]
-    last_bias_minute = None
+    last_bias_snapshot = 0.0
+    bias_snapshot_interval = 15.0
     tick_fields = ["exchange_timestamp", "timestamp_ist", "symbol", "token", "ltp", "volume_day", "volume_delta"]
     bar_fields = ["timestamp", "symbol", "open", "high", "low", "close", "volume", "weight_effective_date"]
     lock = threading.Lock()
@@ -161,7 +162,7 @@ def main():
         append_csv(bar_path, bar_fields, row)
 
     def on_data(wsapp, message):
-        nonlocal last_bias_minute
+        nonlocal last_bias_snapshot
         try:
             token = str(message.get("token", ""))
             symbol = token_to_symbol.get(token)
@@ -184,11 +185,14 @@ def main():
                 stats["ticks"] += 1
                 stats["symbols"].add(symbol)
                 bias_engine.update(symbol, stamp, ltp, delta)
-                bias_minute = stamp.replace(second=0, microsecond=0)
-                if last_bias_minute != bias_minute:
+                # Refresh bias repeatedly while the same WebSocket is streaming.
+                # A single snapshot on the first tick of each minute can be incomplete
+                # because constituent ticks arrive at different moments.
+                now = time.time()
+                if now - last_bias_snapshot >= bias_snapshot_interval:
                     bias = bias_engine.snapshot(stamp)
                     append_csv(bias_path, bias_fields, bias)
-                    last_bias_minute = bias_minute
+                    last_bias_snapshot = now
                     print(
                         "LIVE BIAS: "
                         f"{bias['bias']} | pressure={bias['weighted_pressure_pct']} "
@@ -196,7 +200,8 @@ def main():
                         f"| weighted_breadth={bias['weighted_breadth_pct']} "
                         f"| coverage={bias['constituents']}/50 "
                         f"({bias['weight_coverage_pct']:.1f}%) "
-                        f"| 5m_change={bias['pressure_change_5m_pct']}",
+                        f"| 5m_change={bias['pressure_change_5m_pct']} "
+                        f"| sampled={stamp.isoformat()}",
                         flush=True,
                     )
                 append_csv(tick_path, tick_fields, {
