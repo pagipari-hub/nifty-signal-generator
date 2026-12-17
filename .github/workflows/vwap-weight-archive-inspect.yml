@@ -1,0 +1,50 @@
+name: Inspect official Nifty 50 monthly weight archives
+
+on:
+  push:
+    branches:
+      - feature/vwap-constituent-pressure-research
+    paths:
+      - '.github/workflows/vwap-weight-archive-inspect.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download official NSE Indices monthly archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p weight-archives
+          for month in Oct2026 Nov2026; do
+            url="https://www.niftyindices.com/Indices_-_Market_Capitalisation_and_Weightage/indices_data${month}.zip"
+            echo "Downloading $url"
+            curl --http1.1 -fL --retry 3 --retry-delay 3 --retry-all-errors \
+              --connect-timeout 20 --max-time 300 "$url" -o "weight-archives/indices_data${month}.zip"
+            test -s "weight-archives/indices_data${month}.zip"
+          done
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          for archive in sorted(Path("weight-archives").glob("*.zip")):
+              print(f"\n=== {archive.name} ===")
+              with ZipFile(archive) as z:
+                  for name in z.namelist():
+                      info = z.getinfo(name)
+                      print(f"MEMBER: {name} ({info.file_size} bytes)")
+                      if name.lower().endswith((".csv", ".txt")):
+                          raw = z.read(name).decode("utf-8-sig", errors="replace")
+                          print("PREVIEW:")
+                          print("\n".join(raw.splitlines()[:8]))
+          PY
+      - name: Upload original official archives for audit
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-nifty-weight-archives-oct-nov-2026
+          path: weight-archives/*.zip
+          if-no-files-found: error
+          retention-days: 14
