@@ -39,6 +39,9 @@ def required_secret(name: str) -> str:
 def credentials_from_environment() -> Credentials:
     client_info = json.loads(required_secret("GOOGLE_OAUTH_CLIENT_JSON"))
     token_info = json.loads(required_secret("GOOGLE_DRIVE_TOKEN_JSON"))
+    installed = client_info.get("installed") or client_info.get("web") or {}
+    if installed.get("client_id") and token_info.get("client_id") != installed["client_id"]:
+        raise RuntimeError("OAuth client JSON does not match the authorized token JSON.")
     return Credentials.from_authorized_user_info(token_info, SCOPES)
 
 
