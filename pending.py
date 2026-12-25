@@ -360,6 +360,7 @@ def manage_pending_signal(state, instruments, expiry, smart_api, prev_day, prev_
             "hedge_symbol": hedge_token_info["symbol"],
             "qty": pending["qty"],
             "entry_price": pending["entry_limit"],
+            "trigger_time": pending["trigger_time"],
             "hedge_entry_price": pending.get("hedge_entry_price"),
             "sl_price": pending["sl_price"],
             "target_price": pending["target_price"],

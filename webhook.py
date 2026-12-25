@@ -7,6 +7,8 @@ webhook confirmed them.
 
 import sys
 import time
+import json
+import hashlib
 
 import requests
 
@@ -14,14 +16,44 @@ from config import WEBHOOK_URL, WEBHOOK_SECRET, WEBHOOK_RETRY_ATTEMPTS, WEBHOOK_
 from calendar_utils import now_ist
 
 
+def _stable_request_id(payload):
+    """Build one stable ID for a logical event, including across workflow reruns."""
+    action = payload.get("action")
+    common = [action, payload.get("sell_symbol"), payload.get("hedge_symbol"),
+              payload.get("symbol"), payload.get("qty")]
+    if action == "ENTRY_SPREAD":
+        identity = common + [payload.get("entry_price"), payload.get("trigger_time")]
+    elif action == "MANAGE_SPREAD":
+        identity = common + [payload.get("candle_time"), payload.get("candle_high"),
+                             payload.get("candle_low"), payload.get("sl_price")]
+    elif action in ("EXIT_SPREAD", "EXIT", "EXIT_BUY"):
+        identity = common + [payload.get("reason"), payload.get("position_entry_time")]
+    elif action in ("ENTRY", "ENTRY_BUY"):
+        identity = common + [payload.get("entry_price"), payload.get("position_entry_time"),
+                             payload.get("time")]
+    else:
+        identity = [action, payload.get("time"), payload.get("atm"),
+                    payload.get("spot_price"), payload.get("leg_pairs")]
+    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def send_to_webhook(payload):
     if not WEBHOOK_URL:
         print("WEBHOOK_URL not set -- skipping webhook call. Payload was:", payload)
         return None
+    if not WEBHOOK_SECRET:
+        print("WEBHOOK_SHARED_SECRET is not set -- refusing to send an unauthenticated webhook request.",
+              file=sys.stderr)
+        return None
 
-    headers = {"Content-Type": "application/json"}
-    if WEBHOOK_SECRET:
-        headers["X-Webhook-Secret"] = WEBHOOK_SECRET
+    # Compute once before the retry loop so every retry carries the same ID.
+    payload = dict(payload)
+    payload.setdefault("request_id", _stable_request_id(payload))
+    headers = {
+        "Content-Type": "application/json",
+        "X-Webhook-Secret": WEBHOOK_SECRET,
+    }
 
     last_err = None
     for attempt in range(1, WEBHOOK_RETRY_ATTEMPTS + 1):
