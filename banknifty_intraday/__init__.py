@@ -69,3 +69,7 @@ __all__ += [
 from .decision_log import append_decision_event
 
 __all__ += ["append_decision_event"]
+
+from .state_machine import advance_open_position_state, advance_pending_state
+
+__all__ += ["advance_open_position_state", "advance_pending_state"]
