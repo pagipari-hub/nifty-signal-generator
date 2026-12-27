@@ -7,7 +7,6 @@ from banknifty_intraday.strategy import (
     can_scan_for_new_signal,
     compute_pending_signal,
     compute_pending_signal_pdl,
-    tighten_supertrend_stop,
     is_fresh_crossover_signal,
     is_fresh_pdl_breakdown_signal,
     nearest_available_strike,
