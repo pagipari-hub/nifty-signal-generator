@@ -507,6 +507,88 @@ def is_fresh_pdl_breakdown_signal(rows: Sequence[Mapping[str, Any]], pdl: float 
         return False
 
 
+
+def compute_squeeze_metrics(row: Mapping[str, Any]) -> dict[str, float | None]:
+    """Mirror Nifty sell-side EMA5/EMA25/VWAP squeeze metrics (ATR 14)."""
+    try:
+        values = [float(row["ema5"]), float(row["ema25"]), float(row["vwap"])]
+        if not all(math.isfinite(value) for value in values):
+            raise ValueError("indicator values must be finite")
+        spread = max(values) - min(values)
+        vwap = values[2]
+        spread_pct = spread / vwap * 100 if vwap else math.inf
+        atr = float(row["atr"])
+        ratio = spread / atr if math.isfinite(atr) and atr > 0 else None
+        return {
+            "spread": spread,
+            "spread_pct": spread_pct,
+            "spread_atr_ratio": ratio,
+        }
+    except (KeyError, TypeError, ValueError):
+        return {"spread": None, "spread_pct": None, "spread_atr_ratio": None}
+
+
+def is_sell_squeeze_blocked(
+    row: Mapping[str, Any],
+    minimum_spread_atr_ratio: float = 0.5,
+) -> tuple[bool, dict[str, float | None]]:
+    """Block only when a valid spread/ATR ratio is below the strict threshold.
+
+    Missing/zero ATR is fail-open, matching the inspected Nifty sell-side gate.
+    """
+    if minimum_spread_atr_ratio < 0:
+        raise ValueError("minimum_spread_atr_ratio cannot be negative")
+    metrics = compute_squeeze_metrics(row)
+    ratio = metrics["spread_atr_ratio"]
+    return (ratio is not None and ratio < minimum_spread_atr_ratio), metrics
+
+
+def evaluate_previous_day_pdl(
+    previous_day_candles: Sequence[Mapping[str, Any]] | None,
+    minimum_volume: float = 50000.0,
+) -> dict[str, Any]:
+    """Apply the Nifty PDL quality gate: full-session volume >= 50,000."""
+    if minimum_volume < 0:
+        raise ValueError("minimum_volume cannot be negative")
+    candles = list(previous_day_candles or [])
+    if not candles:
+        return {
+            "eligible": False,
+            "pdl": None,
+            "total_volume": 0.0,
+            "minimum_volume": minimum_volume,
+            "reason": "NO_PREVIOUS_DAY_CANDLES",
+        }
+    try:
+        total_volume = sum(float(candle.get("volume", 0) or 0) for candle in candles)
+        lows = [float(candle["low"]) for candle in candles]
+        if not math.isfinite(total_volume) or not all(math.isfinite(low) for low in lows):
+            raise ValueError("non-finite previous-day data")
+    except (KeyError, TypeError, ValueError):
+        return {
+            "eligible": False,
+            "pdl": None,
+            "total_volume": None,
+            "minimum_volume": minimum_volume,
+            "reason": "INVALID_PREVIOUS_DAY_CANDLES",
+        }
+    if total_volume < minimum_volume:
+        return {
+            "eligible": False,
+            "pdl": None,
+            "total_volume": total_volume,
+            "minimum_volume": minimum_volume,
+            "reason": "PREVIOUS_DAY_VOLUME_BELOW_MINIMUM",
+        }
+    return {
+        "eligible": True,
+        "pdl": min(lows),
+        "total_volume": total_volume,
+        "minimum_volume": minimum_volume,
+        "reason": None,
+    }
+
+
 def round_to_tick(price: float) -> float:
     return round(float(price) / TICK_SIZE) * TICK_SIZE
 
