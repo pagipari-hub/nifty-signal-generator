@@ -160,6 +160,80 @@ def fetch_banknifty_index_candles(
     }
 
 
+
+def scan_banknifty_credit_spread(
+    smart_api: Any,
+    index_contract: Mapping[str, Any],
+    option_contracts: Iterable[Mapping[str, Any]],
+    direction: str | None,
+    expiry: dt.date | str,
+    session_date: dt.date | str | None = None,
+    signal_source: str | None = None,
+    signal_id: str | None = None,
+    snapshot_id: str | None = None,
+) -> dict[str, Any]:
+    """Run a read-only one-snapshot directional credit-spread scan.
+
+    Direction is supplied by the strategy signal layer; this function does
+    not invent a bullish/bearish signal. It maps that direction to PE/CE,
+    fetches index + that option family in one API request, then runs the
+    deterministic nearest-hedge and lowest-max-loss selection.
+    """
+    normalized_direction = str(direction or "").strip().lower()
+    option_type_by_direction = {"bullish": "PE", "bearish": "CE"}
+    if normalized_direction not in option_type_by_direction:
+        return {
+            "event": "NO_DIRECTIONAL_SIGNAL" if not normalized_direction else "INVALID_DIRECTION",
+            "direction": normalized_direction or None,
+            "reason": "direction_must_be_bullish_or_bearish",
+        }
+    option_type = option_type_by_direction[normalized_direction]
+    expiry_code = _expiry_code(expiry)
+    contracts = [
+        item for item in option_contracts
+        if str(item.get("option_type", "")).upper() == option_type
+        and str(item.get("expiry", "")).upper() in {expiry_code, str(expiry).upper()}
+    ]
+    if not contracts:
+        return {
+            "event": "NO_MARKET_DATA",
+            "reason": "NO_OPTION_CONTRACTS_FOR_DIRECTION_AND_EXPIRY",
+            "direction": normalized_direction,
+            "option_type": option_type,
+            "expiry": expiry_code,
+        }
+
+    snapshot = fetch_banknifty_quote_snapshot(
+        smart_api, index_contract, contracts, snapshot_id=snapshot_id
+    )
+    if snapshot.get("event") != "QUOTE_SNAPSHOT_READY":
+        return {
+            **snapshot,
+            "direction": normalized_direction,
+            "option_type": option_type,
+            "expiry": expiry_code,
+            "session_date": str(session_date) if session_date is not None else None,
+            "signal_source": signal_source,
+            "signal_id": signal_id,
+        }
+
+    from .strategy import build_directional_spread_decision
+    quotes = snapshot["option_quotes"]
+    decision = build_directional_spread_decision(
+        normalized_direction,
+        expiry,
+        snapshot["snapshot_id"],
+        quotes,
+        quotes,
+        session_date=session_date,
+        signal_source=signal_source,
+        signal_id=signal_id,
+    )
+    decision["index_spot_ltp"] = snapshot["index"]["ltp"]
+    decision["quote_snapshot"] = snapshot
+    return decision
+
+
 def fetch_banknifty_quote_snapshot(
     smart_api: Any,
     index_contract: Mapping[str, Any],
