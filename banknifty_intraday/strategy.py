@@ -26,7 +26,9 @@ LOW_PREMIUM_SL_MIN_PCT = 0.10
 TARGET_RISK_REWARD = 2           # retained as metadata; NOT an open-position exit
 SUPERTREND_ATR_PERIOD = 10
 SUPERTREND_MULTIPLIER = 2.0
+SELL_SCAN_CUTOFF = dt.time(14, 55)
 EOD_SQUARE_OFF = dt.time(15, 20)
+PENDING_MAX_CANDLES = 5
 TICK_SIZE = 0.50
 
 
@@ -383,6 +385,43 @@ def tighten_supertrend_stop(current_stop: float, live_upper_band: float) -> floa
     if current_stop <= 0 or live_upper_band <= 0:
         raise ValueError("Stop values must be positive")
     return min(float(current_stop), float(live_upper_band))
+
+
+def can_scan_for_new_signal(now: dt.datetime | dt.time) -> bool:
+    """Nifty sell-side new-entry cutoff: new signals only before 14:55 IST."""
+    clock = now.timetz().replace(tzinfo=None) if isinstance(now, dt.datetime) else now
+    return clock < SELL_SCAN_CUTOFF
+
+
+def can_fire_pdl(option_type: str, pdl_fired_today: Mapping[str, bool]) -> bool:
+    """Nifty PDL fallback is limited to one fired signal per option type/session."""
+    return not bool(pdl_fired_today.get(str(option_type).upper(), False))
+
+
+def pending_signal_action(
+    pending: Mapping[str, Any],
+    latest_candle: Mapping[str, Any],
+    rows: Sequence[Mapping[str, Any]],
+    candles_waited: int,
+    now: dt.datetime | dt.time,
+) -> dict[str, Any]:
+    """Mirror Nifty pending-order precedence without placing or simulating orders.
+
+    EOD discard comes first; then limit fill; then EMA/VWAP setup cancellation
+    (PDL signals have no setup-cancellation rule); then five-candle expiry.
+    """
+    clock = now.timetz().replace(tzinfo=None) if isinstance(now, dt.datetime) else now
+    if clock >= EOD_SQUARE_OFF:
+        return {"action": "CANCEL_EOD", "candles_waited": candles_waited}
+    if float(latest_candle["high"]) >= float(pending["entry_limit"]):
+        return {"action": "FILL", "candles_waited": candles_waited}
+    source = str(pending.get("signal_source", "EMA_VWAP")).upper()
+    if source != "PDL" and (not rows or not _condition_holds(rows[-1])):
+        return {"action": "CANCEL_SETUP", "candles_waited": candles_waited}
+    next_waited = int(candles_waited) + 1
+    if next_waited >= PENDING_MAX_CANDLES:
+        return {"action": "EXPIRE", "candles_waited": next_waited}
+    return {"action": "REST", "candles_waited": next_waited}
 
 
 def should_exit_spread(candle_high: float, stop_price: float, now: dt.datetime | dt.time) -> str | None:
