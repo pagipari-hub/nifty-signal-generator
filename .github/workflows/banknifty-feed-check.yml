@@ -1,0 +1,66 @@
+name: Bank Nifty read-only WebSocket feed check
+
+on:
+  workflow_dispatch:
+    inputs:
+      expiry:
+        description: "BANKNIFTY expiry (YYYY-MM-DD)"
+        required: true
+        type: string
+      option_type:
+        description: "Option chain side to verify"
+        required: true
+        type: choice
+        options:
+          - PE
+          - CE
+      timeout_seconds:
+        description: "Maximum collection time"
+        required: true
+        type: number
+      max_age_ms:
+        description: "Maximum age allowed for each exchange tick"
+        required: true
+        type: number
+      max_skew_ms:
+        description: "Maximum exchange-timestamp spread across the snapshot"
+        required: true
+        type: number
+
+permissions:
+  contents: read
+
+jobs:
+  read-only-feed-check:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Kolkata
+      ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
+      ANGEL_CLIENT_CODE: ${{ secrets.ANGEL_CLIENT_CODE }}
+      ANGEL_PASSWORD: ${{ secrets.ANGEL_PASSWORD }}
+      ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Resolve Bank Nifty instruments and verify WebSocket ticks
+        run: |
+          python scripts/banknifty_feed_check.py \
+            --expiry "${{ inputs.expiry }}" \
+            --option-type "${{ inputs.option_type }}" \
+            --timeout-seconds "${{ inputs.timeout_seconds }}" \
+            --max-age-ms "${{ inputs.max_age_ms }}" \
+            --max-skew-ms "${{ inputs.max_skew_ms }}"
+      - name: Upload read-only feed report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: banknifty-feed-check
+          path: |
+            banknifty_feed_check.json
+            banknifty_feed_check.jsonl
+          if-no-files-found: warn
+          retention-days: 14
