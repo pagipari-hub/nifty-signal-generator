@@ -70,7 +70,7 @@ def advance_pending_state(
                 "token": hedge_leg["token"],
                 "strike": hedge_leg["strike"],
             },
-            "qty": int(pending["lot_size"]),
+            "qty": int(pending.get("lot_size", short_leg["lot_size"])),
             "entry_price": float(pending["entry_limit"]),
             "hedge_entry_price": float(pending["hedge_entry_price"]),
             "net_credit": float(pending["net_credit"]),
