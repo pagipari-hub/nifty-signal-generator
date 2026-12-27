@@ -1,0 +1,108 @@
+import unittest
+
+from banknifty_intraday.angelone import (
+    MARKET_DATA_MAX_TOKENS,
+    fetch_banknifty_quote_snapshot,
+    normalize_option_contracts,
+    resolve_banknifty_index_contract,
+)
+
+
+class FakeSmartAPI:
+    def __init__(self, response=None, error=None):
+        self.response = response
+        self.error = error
+        self.calls = []
+
+    def getMarketData(self, mode, exchange_tokens):
+        self.calls.append((mode, exchange_tokens))
+        if self.error:
+            raise self.error
+        return self.response
+
+
+class BankNiftyAngelOneTests(unittest.TestCase):
+    def setUp(self):
+        self.index = {
+            "name": "BANKNIFTY", "symbol": "Nifty Bank", "token": "99926009",
+            "exch_seg": "NSE", "instrumenttype": "AMXIDX", "expiry": "",
+        }
+        self.contracts = [
+            {
+                "name": "BANKNIFTY", "symbol": "BANKNIFTY28JAN2748000PE",
+                "token": "1001", "strike": "4800000", "lotsize": "30",
+                "exch_seg": "NFO", "instrumenttype": "OPTIDX", "expiry": "28JAN2027",
+            },
+            {
+                "name": "BANKNIFTY", "symbol": "BANKNIFTY28JAN2747700PE",
+                "token": "1002", "strike": "4770000", "lotsize": "30",
+                "exch_seg": "NFO", "instrumenttype": "OPTIDX", "expiry": "28JAN2027",
+            },
+        ]
+
+    def test_resolves_index_from_master_without_token_fallback(self):
+        found = resolve_banknifty_index_contract([self.index])
+        self.assertEqual(found["token"], "99926009")
+        self.assertIsNone(resolve_banknifty_index_contract([]))
+        self.assertIsNone(resolve_banknifty_index_contract([self.index, dict(self.index)]))
+
+    def test_normalizes_exact_expiry_and_option_family(self):
+        found = normalize_option_contracts(self.contracts, "2027-01-28", "PE")
+        self.assertEqual([item["strike"] for item in found], [47700.0, 48000.0])
+        self.assertTrue(all(item["lot_size"] == 30 for item in found))
+        self.assertEqual(normalize_option_contracts(self.contracts, "2027-01-28", "CE"), [])
+
+    def test_fetches_index_and_options_in_one_market_data_request(self):
+        api = FakeSmartAPI({
+            "status": True,
+            "data": {"fetched": [
+                {"symbolToken": "99926009", "ltp": 51000},
+                {"symbolToken": "1001", "ltp": 250},
+                {"symbolToken": "1002", "ltp": 80},
+            ]},
+        })
+        contracts = normalize_option_contracts(self.contracts, "2027-01-28", "PE")
+        result = fetch_banknifty_quote_snapshot(api, self.index, contracts, "snapshot-1")
+        self.assertEqual(result["event"], "QUOTE_SNAPSHOT_READY")
+        self.assertEqual(result["request_count"], 1)
+        self.assertEqual(result["index"]["ltp"], 51000)
+        self.assertEqual({q["snapshot_id"] for q in result["option_quotes"]}, {"snapshot-1"})
+        self.assertEqual(len(api.calls), 1)
+        self.assertEqual(api.calls[0][0], "LTP")
+        self.assertEqual(api.calls[0][1]["NSE"], ["99926009"])
+        self.assertEqual(api.calls[0][1]["NFO"], ["1002", "1001"])
+
+    def test_partial_response_fails_closed(self):
+        api = FakeSmartAPI({
+            "status": True,
+            "data": {"fetched": [
+                {"symbolToken": "99926009", "ltp": 51000},
+                {"symbolToken": "1001", "ltp": 250},
+            ]},
+        })
+        result = fetch_banknifty_quote_snapshot(api, self.index, self.contracts)
+        self.assertEqual(result["event"], "NO_MARKET_DATA")
+        self.assertEqual(result["reason"], "PARTIAL_ANGELONE_QUOTE_RESPONSE")
+        self.assertIn("1002", result["missing_tokens"])
+
+    def test_refuses_to_split_more_than_50_tokens_into_mixed_snapshots(self):
+        contracts = [
+            {"symbol": f"S{i}", "token": str(2000+i), "strike": 40000+i*100,
+             "option_type": "PE", "expiry": "28JAN2027", "lot_size": 30}
+            for i in range(MARKET_DATA_MAX_TOKENS)
+        ]
+        api = FakeSmartAPI({"status": True, "data": {"fetched": []}})
+        result = fetch_banknifty_quote_snapshot(api, self.index, contracts)
+        self.assertEqual(result["event"], "QUOTE_BATCH_LIMIT_EXCEEDED")
+        self.assertEqual(api.calls, [])
+
+    def test_api_exception_is_reported_as_missing_market_data(self):
+        api = FakeSmartAPI(error=TimeoutError("timeout"))
+        result = fetch_banknifty_quote_snapshot(api, self.index, self.contracts)
+        self.assertEqual(result["event"], "NO_MARKET_DATA")
+        self.assertEqual(result["reason"], "ANGELONE_MARKET_DATA_REQUEST_FAILED")
+        self.assertEqual(result["error"], "TimeoutError")
+
+
+if __name__ == "__main__":
+    unittest.main()
