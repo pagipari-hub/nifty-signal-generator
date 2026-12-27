@@ -49,6 +49,7 @@ __all__ = [
 from .angelone import (
     fetch_banknifty_quote_snapshot,
     fetch_banknifty_index_candles,
+    scan_banknifty_credit_spread,
     normalize_option_contracts,
     resolve_banknifty_index_contract,
 )
@@ -56,6 +57,7 @@ from .angelone import (
 __all__ += [
     "fetch_banknifty_quote_snapshot",
     "fetch_banknifty_index_candles",
+    "scan_banknifty_credit_spread",
     "normalize_option_contracts",
     "resolve_banknifty_index_contract",
 ]
