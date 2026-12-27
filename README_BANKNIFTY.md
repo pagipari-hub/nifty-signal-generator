@@ -76,6 +76,10 @@ when the state machine and execution adapter are implemented.
 - `scan_banknifty_credit_spread()` connects the supplied directional signal,
   one quote snapshot and the deterministic spread selector. It does not
   generate or guess the directional signal.
+- Pass `audit_log_path` to append each scan outcome (including no-signal,
+  missing-data, exhausted-ladder and selected-pair events) to JSONL. Each
+  record includes the full per-short hedge search audit and selection details.
+  The caller should upload/retain this file as a workflow artifact.
 - This is a read-only adapter. It does not authenticate, place orders, or
   connect a WebSocket. The live-session response, current instrument-master
   contents and full option-chain coverage still require a market-session test.
