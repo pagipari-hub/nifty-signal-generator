@@ -125,77 +125,187 @@ def _quote_value(quote: Mapping[str, Any], key: str) -> float:
     return value
 
 
-def build_spread_candidates(
+def build_spread_candidates_with_audit(
     short_quotes: Iterable[Mapping[str, Any]],
     hedge_quotes: Iterable[Mapping[str, Any]],
-) -> list[dict[str, Any]]:
-    """Enumerate all user-eligible defined-risk vertical credit spreads.
+) -> dict[str, Any]:
+    """Find the nearest further-OTM hedge that clears the credit/risk rules.
 
-    Quote records must include: symbol, token, strike, option_type, expiry,
-    lot_size, ltp and snapshot_id. A matching snapshot_id is required so the
-    two legs are not silently paired across unrelated quote batches.
-
-    The long leg must be further OTM, same expiry/type and same lot size.
-    No wing width, strike offset, or preferred candidate ranking is invented.
+    For each eligible short, walk the real listed hedge ladder from nearest
+    further OTM outward. A net credit <= ₹160 is a retry condition, not a
+    terminal rejection. Stop at the first hedge with credit > ₹160 and a
+    valid defined-risk vertical. Quote family and snapshot must match.
     """
+    shorts = list(short_quotes)
     hedges = list(hedge_quotes)
     candidates: list[dict[str, Any]] = []
-    for short in short_quotes:
+    short_audits: list[dict[str, Any]] = []
+    totals = {
+        "short_quotes_seen": len(shorts),
+        "short_premium_at_or_above_300": 0,
+        "invalid_short_quote": 0,
+        "short_quotes_without_snapshot": 0,
+        "short_options_with_no_eligible_hedge": 0,
+        "hedge_quotes_examined": 0,
+        "hedges_skipped_family_or_snapshot": 0,
+        "hedges_skipped_wrong_otm_side": 0,
+        "hedges_tried_credit_at_or_below_160": 0,
+        "hedges_skipped_invalid_spread_geometry": 0,
+        "short_options_exhausted_without_pair": 0,
+    }
+
+    for short in shorts:
         try:
             short_ltp = _quote_value(short, "ltp")
             short_strike = float(short["strike"])
             short_lot = int(short["lot_size"])
             option_type = str(short["option_type"]).upper()
-            if option_type not in {"CE", "PE"} or short_ltp >= MAX_SHORT_PREMIUM:
-                continue
-            if not short.get("snapshot_id"):
-                continue
+            expiry = str(short["expiry"])
+            if option_type not in {"CE", "PE"} or short_lot <= 0:
+                raise ValueError("invalid short contract fields")
         except (KeyError, TypeError, ValueError):
+            totals["invalid_short_quote"] += 1
             continue
 
+        if short_ltp >= MAX_SHORT_PREMIUM:
+            totals["short_premium_at_or_above_300"] += 1
+            continue
+        if not short.get("snapshot_id"):
+            totals["short_quotes_without_snapshot"] += 1
+            continue
+
+        eligible: list[Mapping[str, Any]] = []
         for hedge in hedges:
+            try:
+                hedge_type = str(hedge["option_type"]).upper()
+                hedge_expiry = str(hedge["expiry"])
+                hedge_lot = int(hedge["lot_size"])
+                hedge_strike = float(hedge["strike"])
+            except (KeyError, TypeError, ValueError):
+                totals["hedges_skipped_family_or_snapshot"] += 1
+                continue
+            if (hedge_type != option_type or hedge_expiry != expiry
+                    or hedge_lot != short_lot
+                    or hedge.get("snapshot_id") != short.get("snapshot_id")):
+                totals["hedges_skipped_family_or_snapshot"] += 1
+                continue
+            protective = (hedge_strike < short_strike if option_type == "PE"
+                          else hedge_strike > short_strike)
+            if not protective:
+                totals["hedges_skipped_wrong_otm_side"] += 1
+                continue
+            eligible.append(hedge)
+
+        # PE hedges: nearest lower strike first (descending).
+        # CE hedges: nearest higher strike first (ascending).
+        eligible.sort(
+            key=lambda h: float(h["strike"]),
+            reverse=(option_type == "PE"),
+        )
+        if not eligible:
+            totals["short_options_with_no_eligible_hedge"] += 1
+            short_audits.append({
+                "short_symbol": short.get("symbol"),
+                "event": "SHORT_OPTION_EXHAUSTED",
+                "hedge_strikes_examined": 0,
+                "reason": "NO_ELIGIBLE_FURTHER_OTM_HEDGE",
+            })
+            continue
+
+        attempts = 0
+        credit_retries = 0
+        geometry_retries = 0
+        selected_candidate = None
+        for hedge in eligible:
+            attempts += 1
+            totals["hedge_quotes_examined"] += 1
             try:
                 hedge_ltp = _quote_value(hedge, "ltp")
                 hedge_strike = float(hedge["strike"])
-                hedge_lot = int(hedge["lot_size"])
-                net_credit = short_ltp - hedge_ltp
-                same_contract_family = (
-                    str(hedge["option_type"]).upper() == option_type
-                    and str(hedge["expiry"]) == str(short["expiry"])
-                    and hedge_lot == short_lot
-                    and hedge.get("snapshot_id") == short.get("snapshot_id")
-                )
-                protective = (
-                    hedge_strike < short_strike if option_type == "PE"
-                    else hedge_strike > short_strike
-                )
-                spread_width = abs(short_strike - hedge_strike)
-                # A debit/credit larger than the defined strike width is
-                # inconsistent with a conventional vertical spread quote.
-                if (
-                    not same_contract_family
-                    or not protective
-                    or net_credit <= MIN_NET_CREDIT
-                    or net_credit >= spread_width
-                ):
-                    continue
-                candidates.append({
-                    "underlying": BANKNIFTY_NAME,
-                    "option_type": option_type,
-                    "expiry": str(short["expiry"]),
-                    "short_leg": dict(short),
-                    "hedge_leg": dict(hedge),
-                    "short_premium": short_ltp,
-                    "hedge_premium": hedge_ltp,
-                    "net_credit": net_credit,
-                    "lot_size": short_lot,
-                    "max_loss_per_unit": (spread_width - net_credit),
-                    "spread_width": spread_width,
-                    "snapshot_id": short["snapshot_id"],
-                })
             except (KeyError, TypeError, ValueError):
+                totals["hedges_skipped_family_or_snapshot"] += 1
                 continue
-    return candidates
+
+            net_credit = short_ltp - hedge_ltp
+            if net_credit <= MIN_NET_CREDIT:
+                credit_retries += 1
+                totals["hedges_tried_credit_at_or_below_160"] += 1
+                continue
+
+            spread_width = abs(short_strike - hedge_strike)
+            if net_credit >= spread_width:
+                geometry_retries += 1
+                totals["hedges_skipped_invalid_spread_geometry"] += 1
+                continue
+
+            selected_candidate = {
+                "underlying": BANKNIFTY_NAME,
+                "option_type": option_type,
+                "expiry": expiry,
+                "short_leg": dict(short),
+                "hedge_leg": dict(hedge),
+                "short_premium": short_ltp,
+                "hedge_premium": hedge_ltp,
+                "net_credit": net_credit,
+                "lot_size": short_lot,
+                "max_loss_per_unit": spread_width - net_credit,
+                "spread_width": spread_width,
+                "snapshot_id": short["snapshot_id"],
+                "hedge_strikes_examined": attempts,
+            }
+            candidates.append(selected_candidate)
+            break
+
+        if selected_candidate:
+            short_audits.append({
+                "short_symbol": short.get("symbol"),
+                "event": "NEAREST_VALID_HEDGE_FOUND",
+                "hedge_strikes_examined": attempts,
+                "credit_threshold_retries": credit_retries,
+                "invalid_geometry_retries": geometry_retries,
+                "selected_hedge_symbol": selected_candidate["hedge_leg"].get("symbol"),
+                "selected_net_credit": selected_candidate["net_credit"],
+                "snapshot_id": short["snapshot_id"],
+            })
+        else:
+            totals["short_options_exhausted_without_pair"] += 1
+            short_audits.append({
+                "short_symbol": short.get("symbol"),
+                "event": "SHORT_OPTION_EXHAUSTED",
+                "hedge_strikes_examined": attempts,
+                "credit_threshold_retries": credit_retries,
+                "invalid_geometry_retries": geometry_retries,
+                "reason": "HEDGE_LADDER_EXHAUSTED",
+                "snapshot_id": short["snapshot_id"],
+            })
+
+    if not shorts or not hedges:
+        event = "NO_MARKET_DATA"
+    elif not candidates:
+        event = "NO_VALID_SPREAD_PAIR"
+    else:
+        event = "SPREAD_CANDIDATES_FOUND"
+
+    return {
+        "event": event,
+        "selection_rule": "nearest_further_otm_hedge_that_clears_credit_and_defined_risk",
+        "thresholds": {
+            "short_premium_strictly_below": MAX_SHORT_PREMIUM,
+            "net_credit_strictly_above": MIN_NET_CREDIT,
+        },
+        "valid_candidate_count": len(candidates),
+        "candidates": candidates,
+        "counts": totals,
+        "short_option_audits": short_audits,
+    }
+
+
+def build_spread_candidates(
+    short_quotes: Iterable[Mapping[str, Any]],
+    hedge_quotes: Iterable[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Compatibility wrapper returning the valid candidates only."""
+    return build_spread_candidates_with_audit(short_quotes, hedge_quotes)["candidates"]
 
 
 
