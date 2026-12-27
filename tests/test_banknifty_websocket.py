@@ -5,6 +5,7 @@ from banknifty_intraday.websocket_feed import (
     WEBSOCKET_MAX_TOKENS,
     build_snapshot_from_ticks,
     collect_banknifty_websocket_snapshot,
+    scan_banknifty_credit_spread_websocket,
 )
 
 
@@ -123,6 +124,48 @@ class BankNiftyWebSocketSnapshotTests(unittest.TestCase):
         self.assertEqual(created[0].subscribed[2][0]["exchangeType"], 1)
         self.assertEqual(created[0].subscribed[2][1]["exchangeType"], 2)
         self.assertTrue(created[0].closed)
+
+    def test_websocket_scanner_selects_spread_from_complete_cohort(self):
+        options = [
+            {"symbol": "BN47800PE", "token": "1002", "strike": 47800,
+             "option_type": "PE", "expiry": "28JAN2027", "lot_size": 30},
+            {"symbol": "BN47900PE", "token": "1003", "strike": 47900,
+             "option_type": "PE", "expiry": "28JAN2027", "lot_size": 30},
+            {"symbol": "BN48000PE", "token": "1001", "strike": 48000,
+             "option_type": "PE", "expiry": "28JAN2027", "lot_size": 30},
+        ]
+        class FakeSocket:
+            def __init__(self, *args):
+                pass
+            def subscribe(self, correlation_id, mode, token_list):
+                now = int(time.time() * 1000)
+                ticks = [
+                    {"exchange_type": 1, "token": "99926009",
+                     "last_traded_price": 5_100_000, "exchange_timestamp": now},
+                    {"exchange_type": 2, "token": "1002",
+                     "last_traded_price": 13_000, "exchange_timestamp": now},
+                    {"exchange_type": 2, "token": "1003",
+                     "last_traded_price": 18_000, "exchange_timestamp": now},
+                    {"exchange_type": 2, "token": "1001",
+                     "last_traded_price": 29_900, "exchange_timestamp": now},
+                ]
+                for tick in ticks:
+                    self.on_data(self, tick)
+            def connect(self):
+                self.on_open(self)
+            def close_connection(self):
+                pass
+
+        result = scan_banknifty_credit_spread_websocket(
+            "jwt", "api", "client", "feed", self.index, options,
+            "bullish", "2027-01-28", timeout_seconds=2,
+            max_age_ms=5000, max_skew_ms=1000,
+            session_date="2026-12-28", websocket_factory=FakeSocket,
+        )
+        self.assertEqual(result["event"], "BANKNIFTY_SPREAD_DECISION_READY")
+        self.assertEqual(result["option_type"], "PE")
+        self.assertEqual(result["selected_candidate"]["hedge_leg"]["symbol"], "BN47800PE")
+        self.assertEqual(result["index_spot_ltp"], 51000)
 
     def test_subscription_limit_is_one_thousand_tokens(self):
         options = [
