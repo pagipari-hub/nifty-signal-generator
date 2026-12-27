@@ -8,6 +8,8 @@ on:
       - "banknifty_intraday/**"
       - "tests/test_banknifty*.py"
       - "README_BANKNIFTY.md"
+      - "scripts/banknifty_feed_check.py"
+      - ".github/workflows/banknifty-feed-check.yml"
       - ".github/workflows/banknifty-module-tests.yml"
   pull_request:
     paths:
