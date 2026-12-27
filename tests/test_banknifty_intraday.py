@@ -106,7 +106,7 @@ class BankNiftySpreadTests(unittest.TestCase):
         hedges = [
             self.quote("PE_HEDGE_NEAR", 47900, "PE", 180),
             self.quote("PE_HEDGE_VALID", 47800, "PE", 130),
-            self.quote("CE_HEDGE", 48100, "CE", 100),
+            self.quote("CE_HEDGE", 48300, "CE", 100),
         ]
         decision = build_directional_spread_decision(
             "bullish", dt.date(2027, 1, 28), "s1", shorts, hedges,
