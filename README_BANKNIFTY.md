@@ -87,7 +87,7 @@ when the state machine and execution adapter are implemented.
   connect a WebSocket. The live-session response, current instrument-master
   contents and full option-chain coverage still require a market-session test.
 
-## Preserved Nifty sell-side safeguards
+## Ported Nifty sell-side safeguards (pure helpers; signal wiring pending)
 
 - Fresh EMA/VWAP crossover squeeze metrics use
   `spread = max(EMA5, EMA25, VWAP) - min(...)` and ATR(14), with a hard
@@ -136,17 +136,32 @@ functions. It does not copy the Nifty webhook/order workflow.
 
 ## Important current limitations
 
-1. This first implementation is a tested strategy/rule module, not a live
-   scanner. The existing `angelone_client.resolve_option_token()` and
-   `fetch_spot_ltp()` are NIFTY-specific (including a hardcoded Nifty 50
-   spot token). They must not be reused for Bank Nifty.
-2. The live Bank Nifty index instrument record/token and live option-chain
-   quote behavior have not yet been verified from a fresh instrument master
-   and an actual market session. The code therefore accepts exact contract
-   records and quote snapshots as inputs, and refuses guessed instrument data.
-3. No Bank Nifty historical intraday options dataset/backtest has been
-   validated yet. Do not infer profitability from the screening thresholds.
-4. No live order placement, webhook integration, or paper fills are enabled.
+1. The Bank Nifty module now has read-only market-data adapters, a one-snapshot
+   spread scanner, JSONL audit logging and pure lifecycle transitions. It is
+   not yet a continuously running live scanner or execution system.
+2. The bullish/bearish direction is an explicit input. The direction-generation
+   rule is not yet wired because the Nifty sell-side EMA/VWAP and PDL rules are
+   based on option-premium candles, while the approved spread mapping is based
+   on underlying direction (bullish -> PE, bearish -> CE). Do not silently
+   reinterpret one as the other.
+3. Expiry selection is still an input. No nearest-weekly/monthly expiry rule
+   has been approved or encoded.
+4. The Angel One quote API supports at most 50 tokens in one request. The
+   adapter deliberately refuses larger option universes rather than combining
+   independently timed batches. Full option-chain coverage therefore needs a
+   verified WebSocket snapshot/age policy or another explicitly approved
+   quote-universe rule.
+5. The index resolver uses the current Angel One instrument master dynamically,
+   but the live Bank Nifty index record, actual market-session candles and
+   option quote response have not yet been verified in a market session.
+6. The squeeze and PDL-quality rules are ported as pure helpers. They still
+   need to be connected to the final directional signal generator once the
+   underlying-versus-option-premium signal definition is settled.
+7. No Bank Nifty historical intraday options dataset/backtest has been
+   validated. Do not infer profitability from the screening thresholds.
+8. No broker order placement, webhook integration or actual paper-fill
+   confirmation is enabled. State transitions require explicit external
+   fill/exit confirmation and make no broker calls.
 
 ## Test
 
