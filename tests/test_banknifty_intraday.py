@@ -25,7 +25,7 @@ from banknifty_intraday.strategy import (
 
 class BankNiftyContractTests(unittest.TestCase):
     def setUp(self):
-        dt.date(2027, 1, 28) = dt.date(2027, 1, 28)
+        self.expiry = dt.date(2027, 1, 28)
         self.master = [
             {
                 "name": "BANKNIFTY", "exch_seg": "NFO", "instrumenttype": "OPTIDX",
