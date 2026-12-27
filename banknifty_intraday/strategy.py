@@ -632,6 +632,130 @@ def _check_credit(entry_limit: float, hedge_entry_price: float) -> float:
     return net_credit
 
 
+
+def select_hedge_for_pending_entry(
+    trigger_candle: Mapping[str, Any],
+    short_leg: Mapping[str, Any],
+    hedge_quotes: Iterable[Mapping[str, Any]],
+    signal_source: str = "EMA_VWAP",
+) -> dict[str, Any]:
+    """Re-run nearest-first hedge search using the actual proposed short entry.
+
+    The initial chain scan uses LTP for discovery. This second check is
+    essential because the Nifty-derived pending limit (or PDL close) can
+    differ from the short option's LTP. If actual entry credit is <= ₹160,
+    continue to the next further-OTM hedge instead of rejecting the short.
+    """
+    source = str(signal_source).upper()
+    if source == "EMA_VWAP":
+        entry = round_to_tick(
+            float(trigger_candle["low"])
+            + ENTRY_PULLBACK_FRACTION
+            * (float(trigger_candle["high"]) - float(trigger_candle["low"]))
+        )
+    elif source == "PDL":
+        entry = round_to_tick(float(trigger_candle["close"]))
+    else:
+        return {"event": "INVALID_SIGNAL_SOURCE", "reason": "EXPECTED_EMA_VWAP_OR_PDL"}
+
+    try:
+        option_type = str(short_leg["option_type"]).upper()
+        short_strike = float(short_leg["strike"])
+        lot_size = int(short_leg["lot_size"])
+        expiry = str(short_leg["expiry"])
+        snapshot_id = short_leg.get("snapshot_id")
+    except (KeyError, TypeError, ValueError):
+        return {"event": "NO_MARKET_DATA", "reason": "INVALID_SHORT_CONTRACT"}
+    if option_type not in {"CE", "PE"} or lot_size <= 0 or not snapshot_id:
+        return {"event": "NO_MARKET_DATA", "reason": "INVALID_SHORT_CONTRACT_OR_SNAPSHOT"}
+    if entry >= MAX_SHORT_PREMIUM:
+        return {
+            "event": "SHORT_ENTRY_PREMIUM_LIMIT",
+            "reason": "PROPOSED_SHORT_ENTRY_MUST_BE_BELOW_300",
+            "entry_limit": entry,
+            "hedge_strikes_examined": 0,
+        }
+
+    eligible = []
+    counts = {
+        "hedges_examined": 0,
+        "family_or_snapshot_mismatch": 0,
+        "wrong_otm_side": 0,
+        "credit_retries_at_or_below_160": 0,
+        "invalid_spread_geometry": 0,
+    }
+    for hedge in hedge_quotes:
+        try:
+            hedge_type = str(hedge["option_type"]).upper()
+            hedge_expiry = str(hedge["expiry"])
+            hedge_lot = int(hedge["lot_size"])
+            hedge_strike = float(hedge["strike"])
+        except (KeyError, TypeError, ValueError):
+            counts["family_or_snapshot_mismatch"] += 1
+            continue
+        if (hedge_type != option_type or hedge_expiry != expiry
+                or hedge_lot != lot_size
+                or hedge.get("snapshot_id") != snapshot_id):
+            counts["family_or_snapshot_mismatch"] += 1
+            continue
+        protective = (hedge_strike < short_strike if option_type == "PE"
+                      else hedge_strike > short_strike)
+        if not protective:
+            counts["wrong_otm_side"] += 1
+            continue
+        eligible.append(hedge)
+
+    eligible.sort(
+        key=lambda hedge: float(hedge["strike"]),
+        reverse=(option_type == "PE"),
+    )
+    for hedge in eligible:
+        counts["hedges_examined"] += 1
+        try:
+            hedge_ltp = _quote_value(hedge, "ltp")
+            hedge_strike = float(hedge["strike"])
+        except (KeyError, TypeError, ValueError):
+            counts["family_or_snapshot_mismatch"] += 1
+            continue
+        net_credit = entry - hedge_ltp
+        if net_credit <= MIN_NET_CREDIT:
+            counts["credit_retries_at_or_below_160"] += 1
+            continue
+        spread_width = abs(short_strike - hedge_strike)
+        if net_credit >= spread_width:
+            counts["invalid_spread_geometry"] += 1
+            continue
+        candidate = {
+            "short_leg": dict(short_leg),
+            "hedge_leg": dict(hedge),
+            "entry_limit": entry,
+            "hedge_entry_price": hedge_ltp,
+            "net_credit": net_credit,
+            "spread_width": spread_width,
+            "lot_size": lot_size,
+            "max_loss_per_unit": spread_width - net_credit,
+            "max_loss_per_lot": (spread_width - net_credit) * lot_size,
+            "hedge_strikes_examined": counts["hedges_examined"],
+            "snapshot_id": snapshot_id,
+        }
+        return {
+            "event": "PENDING_ENTRY_HEDGE_SELECTED",
+            "signal_source": source,
+            "counts": counts,
+            "selected": candidate,
+        }
+
+    event = "NO_MARKET_DATA" if not eligible else "NO_VALID_SPREAD_PAIR"
+    return {
+        "event": event,
+        "signal_source": source,
+        "entry_limit": entry,
+        "reason": "NO_ELIGIBLE_HEDGE" if not eligible else "HEDGE_LADDER_EXHAUSTED_AT_ACTUAL_ENTRY_PRICE",
+        "counts": counts,
+        "valid_candidate_count": 0,
+    }
+
+
 def compute_pending_signal(
     trigger_candle: Mapping[str, Any],
     short_leg: Mapping[str, Any],
