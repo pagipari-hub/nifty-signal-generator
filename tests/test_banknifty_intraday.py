@@ -13,6 +13,7 @@ from banknifty_intraday.strategy import (
     pending_signal_action,
     resolve_option_contract,
     should_exit_spread,
+    select_best_spread_candidate,
     tighten_supertrend_stop,
 )
 
@@ -79,6 +80,29 @@ class BankNiftySpreadTests(unittest.TestCase):
             [self.quote("S", 48000, "PE", 299)],
             [self.quote("H", 47700, "PE", 100, snapshot="s2")],
         ), [])
+
+
+    def test_selects_lowest_max_loss_per_lot_and_returns_audit_log(self):
+        shorts = [
+            self.quote("S1", 48000, "PE", 299.5),
+            self.quote("S2", 48100, "PE", 280.0),
+        ]
+        hedges = [
+            self.quote("H1", 47700, "PE", 139.0),
+            self.quote("H2", 47800, "PE", 110.0),
+        ]
+        candidates = build_spread_candidates(shorts, hedges)
+        decision = select_best_spread_candidate(candidates)
+        self.assertIsNotNone(decision)
+        self.assertEqual(decision["event"], "BANKNIFTY_SPREAD_PAIR_SELECTED")
+        self.assertEqual(decision["selection_rule"], "minimum_max_loss_per_lot")
+        self.assertEqual(decision["valid_candidate_count"], len(candidates))
+        self.assertEqual(
+            decision["selected"]["max_loss_per_lot"],
+            min(c["max_loss_per_unit"] * c["lot_size"] for c in candidates),
+        )
+        self.assertEqual(decision["selected"]["net_credit"], decision["candidate"]["net_credit"])
+        self.assertIsNone(select_best_spread_candidate([]))
 
 
 class BankNiftySignalAndExitTests(unittest.TestCase):
