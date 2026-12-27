@@ -167,7 +167,15 @@ def build_spread_candidates(
                     hedge_strike < short_strike if option_type == "PE"
                     else hedge_strike > short_strike
                 )
-                if not same_contract_family or not protective or net_credit <= MIN_NET_CREDIT:
+                spread_width = abs(short_strike - hedge_strike)
+                # A debit/credit larger than the defined strike width is
+                # inconsistent with a conventional vertical spread quote.
+                if (
+                    not same_contract_family
+                    or not protective
+                    or net_credit <= MIN_NET_CREDIT
+                    or net_credit >= spread_width
+                ):
                     continue
                 candidates.append({
                     "underlying": BANKNIFTY_NAME,
@@ -179,8 +187,8 @@ def build_spread_candidates(
                     "hedge_premium": hedge_ltp,
                     "net_credit": net_credit,
                     "lot_size": short_lot,
-                    "max_loss_per_unit": (abs(short_strike - hedge_strike) - net_credit),
-                    "spread_width": abs(short_strike - hedge_strike),
+                    "max_loss_per_unit": (spread_width - net_credit),
+                    "spread_width": spread_width,
                     "snapshot_id": short["snapshot_id"],
                 })
             except (KeyError, TypeError, ValueError):
@@ -228,6 +236,22 @@ def _risk_levels(entry_limit: float, stop_reference: float) -> tuple[float, floa
     return stop, target_metadata
 
 
+def _validate_vertical_legs(short_leg: Mapping[str, Any], hedge_leg: Mapping[str, Any]) -> None:
+    option_type = str(short_leg.get("option_type", "")).upper()
+    if option_type not in {"CE", "PE"} or str(hedge_leg.get("option_type", "")).upper() != option_type:
+        raise ValueError("Both legs must use the same CE or PE option type")
+    if str(short_leg.get("expiry")) != str(hedge_leg.get("expiry")):
+        raise ValueError("Both legs must have the same expiry")
+    if int(short_leg.get("lot_size", 0)) <= 0 or int(short_leg.get("lot_size", 0)) != int(hedge_leg.get("lot_size", 0)):
+        raise ValueError("Both legs must have the same verified positive lot size")
+    short_strike = float(short_leg["strike"])
+    hedge_strike = float(hedge_leg["strike"])
+    if option_type == "PE" and hedge_strike >= short_strike:
+        raise ValueError("Put hedge must be further OTM: lower strike than short put")
+    if option_type == "CE" and hedge_strike <= short_strike:
+        raise ValueError("Call hedge must be further OTM: higher strike than short call")
+
+
 def _check_credit(entry_limit: float, hedge_entry_price: float) -> float:
     if not math.isfinite(entry_limit) or entry_limit <= 0:
         raise ValueError("Proposed short entry premium must be positive")
@@ -248,6 +272,7 @@ def compute_pending_signal(
     hedge_entry_price: float,
 ) -> dict[str, Any]:
     """Nifty EMA/VWAP entry price + pending-phase stop, with BN credit gates."""
+    _validate_vertical_legs(short_leg, hedge_leg)
     entry = round_to_tick(
         float(trigger_candle["low"])
         + ENTRY_PULLBACK_FRACTION * (float(trigger_candle["high"]) - float(trigger_candle["low"]))
@@ -278,6 +303,7 @@ def compute_pending_signal_pdl(
     pdl: float,
 ) -> dict[str, Any]:
     """Nifty PDL fallback entry: breakdown close as limit, trigger high as stop."""
+    _validate_vertical_legs(short_leg, hedge_leg)
     entry = round_to_tick(float(trigger_candle["close"]))
     net_credit = _check_credit(entry, float(hedge_entry_price))
     stop, target_metadata = _risk_levels(entry, float(trigger_candle["high"]))
