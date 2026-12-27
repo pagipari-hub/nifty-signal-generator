@@ -9,6 +9,7 @@ from banknifty_intraday.strategy import (
     is_sell_squeeze_blocked,
     evaluate_previous_day_pdl,
     select_hedge_for_pending_entry,
+    prepare_pending_signal,
     can_fire_pdl,
     can_scan_for_new_signal,
     compute_pending_signal,
@@ -103,6 +104,29 @@ class BankNiftySpreadTests(unittest.TestCase):
             result["selected"]["hedge_entry_price"],
         )
         self.assertEqual(pending["net_credit"], 166)
+
+    def test_prepare_pending_signal_uses_selected_farther_hedge(self):
+        short = self.quote("S", 48000, "PE", 299)
+        hedges = [
+            self.quote("H_NEAR", 47900, "PE", 100),
+            self.quote("H_FAR", 47800, "PE", 50),
+        ]
+        candle = {"low": 200, "high": 240, "vwap": 230, "close": 210}
+        result = prepare_pending_signal(candle, short, hedges, "EMA_VWAP")
+        self.assertEqual(result["event"], "BANKNIFTY_PENDING_SIGNAL_READY")
+        self.assertEqual(result["pending_signal"]["hedge_leg"]["symbol"], "H_FAR")
+        self.assertEqual(result["pending_signal"]["net_credit"], 166)
+        self.assertEqual(result["pending_signal"]["signal_source"], "EMA_VWAP")
+
+    def test_prepare_pdl_pending_signal_uses_close_and_quality_level(self):
+        short = self.quote("S", 48000, "PE", 299)
+        hedge = self.quote("H", 47800, "PE", 40)
+        candle = {"low": 180, "high": 220, "vwap": 210, "close": 205}
+        result = prepare_pending_signal(candle, short, [hedge], "PDL", pdl=210)
+        self.assertEqual(result["event"], "BANKNIFTY_PENDING_SIGNAL_READY")
+        self.assertEqual(result["pending_signal"]["entry_limit"], 205)
+        self.assertEqual(result["pending_signal"]["net_credit"], 165)
+        self.assertEqual(result["pending_signal"]["signal_source"], "PDL")
 
     def test_pending_entry_reports_exhausted_ladder_using_actual_entry_price(self):
         short = self.quote("S", 48000, "PE", 299)
