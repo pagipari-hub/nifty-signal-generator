@@ -8,6 +8,7 @@ from banknifty_intraday.strategy import (
     compute_squeeze_metrics,
     is_sell_squeeze_blocked,
     evaluate_previous_day_pdl,
+    select_hedge_for_pending_entry,
     can_fire_pdl,
     can_scan_for_new_signal,
     compute_pending_signal,
@@ -84,6 +85,35 @@ class BankNiftySpreadTests(unittest.TestCase):
         self.assertEqual(candidate["hedge_strikes_examined"], 2)
         self.assertEqual(audit["counts"]["hedges_tried_credit_at_or_below_160"], 1)
         self.assertEqual(audit["short_option_audits"][0]["credit_threshold_retries"], 1)
+
+    def test_pending_entry_rechecks_credit_and_moves_to_farther_hedge(self):
+        short = self.quote("S", 48000, "PE", 299)
+        hedges = [
+            self.quote("H_NEAR", 47900, "PE", 100),
+            self.quote("H_FAR", 47800, "PE", 50),
+        ]
+        candle = {"low": 200, "high": 240, "vwap": 230, "close": 210}
+        result = select_hedge_for_pending_entry(candle, short, hedges, "EMA_VWAP")
+        self.assertEqual(result["event"], "PENDING_ENTRY_HEDGE_SELECTED")
+        self.assertEqual(result["selected"]["entry_limit"], 216)
+        self.assertEqual(result["selected"]["hedge_leg"]["symbol"], "H_FAR")
+        self.assertEqual(result["selected"]["net_credit"], 166)
+        pending = compute_pending_signal(
+            candle, short, result["selected"]["hedge_leg"],
+            result["selected"]["hedge_entry_price"],
+        )
+        self.assertEqual(pending["net_credit"], 166)
+
+    def test_pending_entry_reports_exhausted_ladder_using_actual_entry_price(self):
+        short = self.quote("S", 48000, "PE", 299)
+        hedges = [
+            self.quote("H1", 47900, "PE", 100),
+            self.quote("H2", 47800, "PE", 70),
+        ]
+        candle = {"low": 200, "high": 240, "vwap": 230, "close": 210}
+        result = select_hedge_for_pending_entry(candle, short, hedges, "EMA_VWAP")
+        self.assertEqual(result["event"], "NO_VALID_SPREAD_PAIR")
+        self.assertEqual(result["counts"]["credit_retries_at_or_below_160"], 2)
 
     def test_exhausted_hedge_ladder_logs_no_valid_pair_not_a_premium_rejection(self):
         short = self.quote("S", 48000, "PE", 299)
