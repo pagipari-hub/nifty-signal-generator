@@ -64,6 +64,7 @@ when the state machine and execution adapter are implemented.
   `NO_MARKET_DATA`, not `NO_VALID_SPREAD_PAIR`.
 - `build_directional_spread_decision()` returns the search audit, ranked
   selection audit and full selected candidate, with session/signal context.
+- `evaluate_bearish_direction_signal()` applies the confirmed fresh EMA5/VWAP/EMA25 crossover first, then PDL breakdown fallback, on closed 5-minute Bank Nifty index indicator rows. It emits bearish -> CE only.
 - `resolve_banknifty_index_contract()` resolves the NSE `AMXIDX` / Nifty
   Bank record from the current Angel One instrument master. It does not embed
   a fixed token.
@@ -149,11 +150,11 @@ functions. It does not copy the Nifty webhook/order workflow.
 1. The Bank Nifty module now has read-only market-data adapters, a one-snapshot
    spread scanner, JSONL audit logging and pure lifecycle transitions. It is
    not yet a continuously running live scanner or execution system.
-2. The bullish/bearish direction is an explicit input. The direction-generation
-   rule is not yet wired because the Nifty sell-side EMA/VWAP and PDL rules are
-   based on option-premium candles, while the approved spread mapping is based
-   on underlying direction (bullish -> PE, bearish -> CE). Do not silently
-   reinterpret one as the other.
+2. The bearish direction evaluator now uses closed 5-minute Bank Nifty index
+   indicator rows and maps its EMA/VWAP-first, PDL-fallback signals to CE
+   spreads. A bullish-side rule has not been explicitly settled, so no inverse
+   crossover or PDL-breakout rule is invented. PE-side signal generation is
+   therefore incomplete.
 3. Expiry selection is still an input. No nearest-weekly/monthly expiry rule
    has been approved or encoded.
 4. REST quote snapshots are limited to 50 tokens per request. The WebSocket
@@ -163,9 +164,10 @@ functions. It does not copy the Nifty webhook/order workflow.
 5. The index resolver uses the current Angel One instrument master dynamically,
    but the live Bank Nifty index record, actual market-session candles and
    option quote response have not yet been verified in a market session.
-6. The squeeze and PDL-quality rules are ported as pure helpers. They still
-   need to be connected to the final directional signal generator once the
-   underlying-versus-option-premium signal definition is settled.
+6. The squeeze and PDL-volume quality rules are available as pure helpers,
+   but their application to underlying index candles versus option-premium
+   candles has not been settled. They are not silently applied to the index
+   signal evaluator.
 7. No Bank Nifty historical intraday options dataset/backtest has been
    validated. Do not infer profitability from the screening thresholds.
 8. No broker order placement, webhook integration or actual paper-fill
