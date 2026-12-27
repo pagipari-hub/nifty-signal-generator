@@ -1,8 +1,10 @@
+import time
 import unittest
 
 from banknifty_intraday.websocket_feed import (
     WEBSOCKET_MAX_TOKENS,
     build_snapshot_from_ticks,
+    collect_banknifty_websocket_snapshot,
 )
 
 
@@ -74,6 +76,53 @@ class BankNiftyWebSocketSnapshotTests(unittest.TestCase):
         )
         self.assertEqual(result["event"], "NO_MARKET_DATA")
         self.assertEqual(result["reason"], "WEBSOCKET_SNAPSHOT_TIMESTAMP_SKEW_EXCEEDED")
+
+    def test_websocket_collector_subscribes_nse_and_nfo_ltp_tokens(self):
+        options = self.options
+        index = self.index
+
+        class FakeSocket:
+            def __init__(self, auth, key, client, feed):
+                self.credentials = (auth, key, client, feed)
+                self.subscribed = None
+
+            def subscribe(self, correlation_id, mode, token_list):
+                self.subscribed = (correlation_id, mode, token_list)
+                now = int(time.time() * 1000)
+                ticks = [
+                    {"exchange_type": 1, "token": "99926009",
+                     "last_traded_price": 5_100_000, "exchange_timestamp": now},
+                    {"exchange_type": 2, "token": "1002",
+                     "last_traded_price": 13_000, "exchange_timestamp": now},
+                    {"exchange_type": 2, "token": "1001",
+                     "last_traded_price": 29_900, "exchange_timestamp": now},
+                ]
+                for tick in ticks:
+                    self.on_data(self, tick)
+
+            def connect(self):
+                self.on_open(self)
+
+            def close_connection(self):
+                self.closed = True
+
+        created = []
+        def factory(*args):
+            socket = FakeSocket(*args)
+            created.append(socket)
+            return socket
+
+        result = collect_banknifty_websocket_snapshot(
+            "jwt", "api-key", "client", "feed", index, options,
+            timeout_seconds=2, max_age_ms=5000, max_skew_ms=1000,
+            websocket_factory=factory,
+        )
+        self.assertEqual(result["event"], "QUOTE_SNAPSHOT_READY")
+        self.assertEqual(result["request_mode"], "WEBSOCKET_LTP")
+        self.assertEqual(created[0].subscribed[1], 1)
+        self.assertEqual(created[0].subscribed[2][0]["exchangeType"], 1)
+        self.assertEqual(created[0].subscribed[2][1]["exchangeType"], 2)
+        self.assertTrue(created[0].closed)
 
     def test_subscription_limit_is_one_thousand_tokens(self):
         options = [
