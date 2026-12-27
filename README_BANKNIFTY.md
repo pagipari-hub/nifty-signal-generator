@@ -29,6 +29,7 @@ It does not modify the existing Nifty strategy and does not place orders.
 - Stop at the first hedge with net credit strictly above ₹160 and valid
   defined-risk spread geometry. Do not continue farther once that pair is found.
 - If the hedge ladder is exhausted, record that short option as exhausted.
+- Recheck the hedge ladder against the actual pending entry limit (40% pullback for EMA/VWAP or trigger close for PDL). If that actual credit is at or below ₹160, continue to the next farther hedge; do not fail the pending entry on the first hedge.
 - From the first-valid-hedge candidates across eligible shorts, select the pair
   with the lowest maximum loss per lot: (spread width - net credit) × lot size.
 - Exact ties are resolved by higher net credit, then short symbol ascending,
