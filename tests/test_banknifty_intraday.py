@@ -25,7 +25,7 @@ from banknifty_intraday.strategy import (
 
 class BankNiftyContractTests(unittest.TestCase):
     def setUp(self):
-        self.expiry = dt.date(2027, 1, 28)
+        dt.date(2027, 1, 28) = dt.date(2027, 1, 28)
         self.master = [
             {
                 "name": "BANKNIFTY", "exch_seg": "NFO", "instrumenttype": "OPTIDX",
@@ -40,13 +40,13 @@ class BankNiftyContractTests(unittest.TestCase):
         ]
 
     def test_resolves_exact_banknifty_contract_and_real_lot_size(self):
-        contract = resolve_option_contract(self.master, self.expiry, 48000, "PE")
+        contract = resolve_option_contract(self.master, dt.date(2027, 1, 28), 48000, "PE")
         self.assertEqual(contract["token"], "1001")
         self.assertEqual(contract["lot_size"], 30)
 
     def test_does_not_fall_back_to_nifty_or_guessed_lot_size(self):
-        self.assertIsNone(resolve_option_contract(self.master, self.expiry, 48100, "PE"))
-        self.assertIsNone(resolve_option_contract([], self.expiry, 48000, "PE"))
+        self.assertIsNone(resolve_option_contract(self.master, dt.date(2027, 1, 28), 48100, "PE"))
+        self.assertIsNone(resolve_option_contract([], dt.date(2027, 1, 28), 48000, "PE"))
 
     def test_nearest_strike_uses_actual_ladder(self):
         self.assertEqual(nearest_available_strike(47940, [47800, 47900, 48000]), 47900)
@@ -109,7 +109,7 @@ class BankNiftySpreadTests(unittest.TestCase):
             self.quote("CE_HEDGE", 48100, "CE", 100),
         ]
         decision = build_directional_spread_decision(
-            "bullish", self.expiry, "s1", shorts, hedges,
+            "bullish", dt.date(2027, 1, 28), "s1", shorts, hedges,
             session_date=dt.date(2027, 1, 4), signal_source="EMA_VWAP",
         )
         self.assertEqual(decision["event"], "BANKNIFTY_SPREAD_DECISION_READY")
@@ -121,18 +121,18 @@ class BankNiftySpreadTests(unittest.TestCase):
         shorts = [self.quote("CE_SHORT", 48000, "CE", 299)]
         hedges = [self.quote("CE_HEDGE", 48100, "CE", 100)]
         decision = build_directional_spread_decision(
-            "bearish", self.expiry, "s1", shorts, hedges,
+            "bearish", dt.date(2027, 1, 28), "s1", shorts, hedges,
         )
         self.assertEqual(decision["event"], "BANKNIFTY_SPREAD_DECISION_READY")
         self.assertEqual(decision["option_type"], "CE")
 
     def test_directional_decision_distinguishes_no_signal_and_missing_snapshot(self):
         no_signal = build_directional_spread_decision(
-            None, self.expiry, "s1", [], [],
+            None, dt.date(2027, 1, 28), "s1", [], [],
         )
         self.assertEqual(no_signal["event"], "NO_DIRECTIONAL_SIGNAL")
         no_snapshot = build_directional_spread_decision(
-            "bullish", self.expiry, None, [], [],
+            "bullish", dt.date(2027, 1, 28), None, [], [],
         )
         self.assertEqual(no_snapshot["event"], "NO_MARKET_DATA")
 
