@@ -589,6 +589,46 @@ def evaluate_previous_day_pdl(
     }
 
 
+
+def evaluate_bearish_direction_signal(
+    closed_index_rows: Sequence[Mapping[str, Any]],
+    pdl: float | None,
+    pdl_fired_today: Mapping[str, bool] | None = None,
+) -> dict[str, Any]:
+    """Evaluate the explicitly defined bearish Bank Nifty index signal.
+
+    Input rows must be closed 5-minute BANKNIFTY index indicator rows.
+    EMA/VWAP crossover has priority; confirmed PDL breakdown is fallback.
+    No bullish inverse is invented here because that rule was not settled.
+    """
+    if is_fresh_crossover_signal(closed_index_rows):
+        return {
+            "event": "DIRECTIONAL_SIGNAL_READY",
+            "direction": "bearish",
+            "option_type": "CE",
+            "signal_source": "EMA_VWAP",
+            "signal_priority": 1,
+        }
+    if (
+        is_fresh_pdl_breakdown_signal(closed_index_rows, pdl)
+        and can_fire_pdl("CE", pdl_fired_today or {})
+    ):
+        return {
+            "event": "DIRECTIONAL_SIGNAL_READY",
+            "direction": "bearish",
+            "option_type": "CE",
+            "signal_source": "PDL",
+            "signal_priority": 2,
+            "pdl": float(pdl),
+        }
+    return {
+        "event": "NO_DIRECTIONAL_SIGNAL",
+        "direction": None,
+        "option_type": None,
+        "signal_source": None,
+    }
+
+
 def round_to_tick(price: float) -> float:
     return round(float(price) / TICK_SIZE) * TICK_SIZE
 
