@@ -289,7 +289,7 @@ def scan_banknifty_credit_spread_websocket(
     websocket_factory: Any | None = None,
 ) -> dict[str, Any]:
     """Collect a WebSocket quote cohort and run the approved spread selector."""
-    from .strategy import build_directional_spread_decision
+    from .strategy import build_directional_spread_decision, _expiry_code
 
     def finish(decision: dict[str, Any]) -> dict[str, Any]:
         if audit_log_path:
@@ -313,7 +313,7 @@ def scan_banknifty_credit_spread_websocket(
             "reason": "direction_must_be_bullish_or_bearish",
         })
     option_type = option_type_by_direction[normalized_direction]
-    expiry_code = expiry.strftime("%d%b%Y").upper() if isinstance(expiry, dt.date) else str(expiry).upper()
+    expiry_code = _expiry_code(expiry)
     contracts = [
         item for item in option_contracts
         if str(item.get("option_type", "")).upper() == option_type
