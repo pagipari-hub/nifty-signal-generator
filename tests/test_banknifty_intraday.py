@@ -119,7 +119,7 @@ class BankNiftySpreadTests(unittest.TestCase):
 
     def test_directional_decision_maps_bearish_to_call_spread(self):
         shorts = [self.quote("CE_SHORT", 48000, "CE", 299)]
-        hedges = [self.quote("CE_HEDGE", 48100, "CE", 100)]
+        hedges = [self.quote("CE_HEDGE", 48300, "CE", 100)]
         decision = build_directional_spread_decision(
             "bearish", dt.date(2027, 1, 28), "s1", shorts, hedges,
         )
