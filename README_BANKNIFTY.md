@@ -83,9 +83,19 @@ when the state machine and execution adapter are implemented.
   missing-data, exhausted-ladder and selected-pair events) to JSONL. Each
   record includes the full per-short hedge search audit and selection details.
   The caller should upload/retain this file as a workflow artifact.
-- This is a read-only adapter. It does not authenticate, place orders, or
-  connect a WebSocket. The live-session response, current instrument-master
-  contents and full option-chain coverage still require a market-session test.
+- `collect_banknifty_websocket_snapshot()` subscribes in Angel One WebSocket
+  2.0 LTP mode to the NSE index (exchange type 1) and NFO option contracts
+  (exchange type 2). It supports up to 1,000 token subscriptions per session.
+- A WebSocket snapshot is accepted only when every requested token has a
+  positive LTP tick and exchange timestamps satisfy caller-supplied
+  `max_age_ms` and `max_skew_ms`. Missing, stale or illiquid option ticks
+  fail closed; no stale price is substituted.
+- `scan_banknifty_credit_spread_websocket()` passes that validated cohort to
+  the same direction-to-spread selector and can append the full decision to
+  JSONL. REST LTP scanning remains limited to 50 instruments per request.
+- This remains read-only: no orders or webhook actions. The live-session
+  WebSocket feed, actual token list and freshness/skew policy still require
+  a market-session verification.
 
 ## Ported Nifty sell-side safeguards (pure helpers; signal wiring pending)
 
@@ -146,11 +156,10 @@ functions. It does not copy the Nifty webhook/order workflow.
    reinterpret one as the other.
 3. Expiry selection is still an input. No nearest-weekly/monthly expiry rule
    has been approved or encoded.
-4. The Angel One quote API supports at most 50 tokens in one request. The
-   adapter deliberately refuses larger option universes rather than combining
-   independently timed batches. Full option-chain coverage therefore needs a
-   verified WebSocket snapshot/age policy or another explicitly approved
-   quote-universe rule.
+4. REST quote snapshots are limited to 50 tokens per request. The WebSocket
+   collector supports up to 1,000 token subscriptions, but a complete snapshot
+   requires every option to tick within the chosen age/skew limits; illiquid
+   contracts can make the scan return NO_MARKET_DATA.
 5. The index resolver uses the current Angel One instrument master dynamically,
    but the live Bank Nifty index record, actual market-session candles and
    option quote response have not yet been verified in a market session.
