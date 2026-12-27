@@ -13,8 +13,9 @@ It does not modify the existing Nifty strategy and does not place orders.
 - Protective long leg: further OTM than the short leg.
 - Lot size, token, expiry and strikes must come from the actual Angel One
   instrument master. No guessed lot size or synthetic contract is accepted.
-- All candidate spreads are enumerated; no unapproved wing width or strike
-  offset is imposed.
+- All eligible short options are evaluated; for each short, only its nearest
+  further-OTM hedge that clears credit and defined-risk geometry is retained.
+  No unapproved wing width or strike offset is imposed.
 
 
 ## Dynamic pair selection and decision logging
@@ -97,6 +98,22 @@ when the state machine and execution adapter are implemented.
 - EMA/VWAP has priority over PDL. PDL is a confirmed close-cross below the
   previous-day low and remains limited to one fired signal per option type
   per session.
+
+## Pending and open-position lifecycle
+
+- `advance_pending_state()` mirrors Nifty precedence: EOD cancellation first,
+  then fill touch, then EMA/VWAP setup invalidation (not applied to PDL
+  pending signals), then five-candle expiry.
+- A limit touch is only a fill trigger. The state changes to OPEN only when
+  the caller supplies explicit fill confirmation.
+- On confirmed fill, the stop is seeded from the fill candle's
+  Supertrend(10,2) upper band, not the pending-phase stop.
+- `advance_open_position_state()` tightens the stop with
+  `min(previous_stop, live_supertrend_upper)`; it never loosens. It emits
+  stop-touch or 15:20 EOD exit events. EOD has priority and the stored 1:2
+  target remains metadata only.
+- Exit-triggered state is cleared only after explicit exit confirmation.
+  These are pure state transitions; no broker/webhook actions are called.
 
 ## Nifty entry/exit rules carried over from inspected source
 
