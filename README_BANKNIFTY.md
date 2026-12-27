@@ -16,6 +16,32 @@ It does not modify the existing Nifty strategy and does not place orders.
 - All candidate spreads are enumerated; no unapproved wing width or strike
   offset is imposed.
 
+
+## Dynamic pair selection and decision logging
+
+- There is no fixed strike offset or fixed spread width.
+- Enumerate all same-expiry, same-option-type, same-lot-size pairs where the
+  long leg is further OTM than the short leg.
+- A candidate is valid only when short premium is strictly below ₹300 and
+  short premium minus hedge premium is strictly above ₹160.
+- From valid candidates, select the pair with the lowest maximum loss per lot:
+  (spread width - net credit) × lot size.
+- Exact ties are resolved by higher net credit, then short symbol ascending,
+  then hedge symbol ascending. This makes identical input snapshots produce
+  identical selections.
+- `select_best_spread_candidate()` returns a structured
+  `BANKNIFTY_SPREAD_PAIR_SELECTED` audit record containing the thresholds,
+  selection rule, tie-breakers, ranked valid candidates, selected strikes,
+  leg premiums, net credit, spread width, lot size, maximum loss per unit and
+  maximum loss per lot, and quote snapshot ID.
+- If no valid pair exists, the selector returns `None`; the caller should log
+  a separate `NO_VALID_SPREAD_PAIR` decision with the session, expiry,
+  direction, quote snapshot ID and candidate rejection counts.
+
+The audit record is decision evidence, not an execution/fill record. Actual
+entry, exit, cancellation, rejection and P&L events must be logged separately
+when the state machine and execution adapter are implemented.
+
 ## Nifty entry/exit rules carried over from inspected source
 
 The source of truth inspected on `main` was:
