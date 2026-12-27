@@ -66,6 +66,9 @@ when the state machine and execution adapter are implemented.
   a fixed token.
 - `normalize_option_contracts()` builds the exact-expiry option universe from
   the same instrument master, preserving verified tokens, strikes and lot sizes.
+- `fetch_banknifty_index_candles()` fetches five-minute index candles using
+  the NSE exchange and dynamically resolved Bank Nifty token. The existing
+  Nifty candle helper is NFO-hardcoded and is deliberately not reused.
 - `fetch_banknifty_quote_snapshot()` requests index and option LTPs together
   through SmartAPI `getMarketData("LTP", ...)`. It refuses more than 50 tokens
   in one request and rejects partial responses. It will not split a larger
