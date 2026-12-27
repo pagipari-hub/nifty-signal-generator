@@ -1,4 +1,7 @@
 import datetime as dt
+import json
+import os
+import tempfile
 import unittest
 
 from banknifty_intraday.angelone import (
@@ -135,6 +138,39 @@ class BankNiftyAngelOneTests(unittest.TestCase):
         self.assertEqual(result["index_spot_ltp"], 51000)
         self.assertEqual(result["selected_candidate"]["hedge_leg"]["symbol"], "BN47800PE")
         self.assertEqual(len(api.calls), 1)
+
+    def test_scanner_appends_full_decision_to_jsonl_audit_log(self):
+        contracts = [
+            {"symbol": "BN47800PE", "token": "1002", "strike": 47800,
+             "option_type": "PE", "expiry": "28JAN2027", "lot_size": 30},
+            {"symbol": "BN47900PE", "token": "1003", "strike": 47900,
+             "option_type": "PE", "expiry": "28JAN2027", "lot_size": 30},
+            {"symbol": "BN48000PE", "token": "1001", "strike": 48000,
+             "option_type": "PE", "expiry": "28JAN2027", "lot_size": 30},
+        ]
+        api = FakeSmartAPI({
+            "status": True,
+            "data": {"fetched": [
+                {"symbolToken": "99926009", "ltp": 51000},
+                {"symbolToken": "1002", "ltp": 130},
+                {"symbolToken": "1003", "ltp": 180},
+                {"symbolToken": "1001", "ltp": 299},
+            ]},
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = os.path.join(directory, "banknifty-decisions.jsonl")
+            result = scan_banknifty_credit_spread(
+                api, self.index, contracts, "bullish", "2027-01-28",
+                session_date="2026-12-28", snapshot_id="snap-log",
+                audit_log_path=log_path,
+            )
+            self.assertEqual(result["decision_log"]["status"], "APPENDED")
+            with open(log_path, encoding="utf-8") as handle:
+                record = json.loads(handle.readline())
+            self.assertEqual(record["event"], "BANKNIFTY_SPREAD_DECISION_READY")
+            self.assertEqual(record["snapshot_id"], "snap-log")
+            self.assertIn("search_audit", record)
+            self.assertIn("selection_audit", record)
 
     def test_read_only_scanner_does_not_fetch_when_direction_is_missing(self):
         api = FakeSmartAPI({"status": True, "data": {"fetched": []}})
