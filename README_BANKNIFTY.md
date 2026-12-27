@@ -51,6 +51,41 @@ The audit record is decision evidence, not an execution/fill record. Actual
 entry, exit, cancellation, rejection and P&L events must be logged separately
 when the state machine and execution adapter are implemented.
 
+## Direction, quote snapshot and Angel One adapter
+
+- The directional selector maps bullish to PE credit spreads and bearish to
+  CE credit spreads. It requires an explicit direction, expiry and snapshot ID.
+- Quotes are filtered to the requested option type, expiry and exact snapshot
+  before candidate generation. Missing direction is logged as
+  `NO_DIRECTIONAL_SIGNAL`; missing or incomplete quote data is
+  `NO_MARKET_DATA`, not `NO_VALID_SPREAD_PAIR`.
+- `build_directional_spread_decision()` returns the search audit, ranked
+  selection audit and full selected candidate, with session/signal context.
+- `resolve_banknifty_index_contract()` resolves the NSE `AMXIDX` / Nifty
+  Bank record from the current Angel One instrument master. It does not embed
+  a fixed token.
+- `normalize_option_contracts()` builds the exact-expiry option universe from
+  the same instrument master, preserving verified tokens, strikes and lot sizes.
+- `fetch_banknifty_quote_snapshot()` requests index and option LTPs together
+  through SmartAPI `getMarketData("LTP", ...)`. It refuses more than 50 tokens
+  in one request and rejects partial responses. It will not split a larger
+  chain into unrelated snapshots or mix prices from separate requests.
+- This is a read-only adapter. It does not authenticate, place orders, or
+  connect a WebSocket. The live-session response, current instrument-master
+  contents and full option-chain coverage still require a market-session test.
+
+## Preserved Nifty sell-side safeguards
+
+- Fresh EMA/VWAP crossover squeeze metrics use
+  `spread = max(EMA5, EMA25, VWAP) - min(...)` and ATR(14), with a hard
+  block when `spread / ATR < 0.5`. Missing/zero ATR fails open, matching Nifty.
+- PDL is the minimum low of the previous session, but is eligible only when
+  full-session option volume is at least 50,000. Below that threshold, PDL
+  fallback is unavailable for that option contract.
+- EMA/VWAP has priority over PDL. PDL is a confirmed close-cross below the
+  previous-day low and remains limited to one fired signal per option type
+  per session.
+
 ## Nifty entry/exit rules carried over from inspected source
 
 The source of truth inspected on `main` was:
