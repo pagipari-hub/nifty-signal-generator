@@ -4,6 +4,7 @@ import unittest
 from banknifty_intraday.strategy import (
     build_spread_candidates,
     build_spread_candidates_with_audit,
+    build_directional_spread_decision,
     can_fire_pdl,
     can_scan_for_new_signal,
     compute_pending_signal,
@@ -93,6 +94,44 @@ class BankNiftySpreadTests(unittest.TestCase):
         self.assertEqual(audit["counts"]["hedges_tried_credit_at_or_below_160"], 2)
         self.assertEqual(audit["counts"]["short_options_exhausted_without_pair"], 1)
         self.assertEqual(audit["short_option_audits"][0]["reason"], "HEDGE_LADDER_EXHAUSTED")
+
+    def test_directional_decision_maps_bullish_to_put_spread(self):
+        shorts = [
+            self.quote("PE_SHORT", 48000, "PE", 299),
+            self.quote("CE_SHORT", 48000, "CE", 299),
+        ]
+        hedges = [
+            self.quote("PE_HEDGE_NEAR", 47900, "PE", 180),
+            self.quote("PE_HEDGE_VALID", 47800, "PE", 130),
+            self.quote("CE_HEDGE", 48100, "CE", 100),
+        ]
+        decision = build_directional_spread_decision(
+            "bullish", self.expiry, "s1", shorts, hedges,
+            session_date=dt.date(2027, 1, 4), signal_source="EMA_VWAP",
+        )
+        self.assertEqual(decision["event"], "BANKNIFTY_SPREAD_DECISION_READY")
+        self.assertEqual(decision["option_type"], "PE")
+        self.assertEqual(decision["selected_candidate"]["hedge_leg"]["symbol"], "PE_HEDGE_VALID")
+        self.assertEqual(decision["session_date"], "2027-01-04")
+
+    def test_directional_decision_maps_bearish_to_call_spread(self):
+        shorts = [self.quote("CE_SHORT", 48000, "CE", 299)]
+        hedges = [self.quote("CE_HEDGE", 48100, "CE", 100)]
+        decision = build_directional_spread_decision(
+            "bearish", self.expiry, "s1", shorts, hedges,
+        )
+        self.assertEqual(decision["event"], "BANKNIFTY_SPREAD_DECISION_READY")
+        self.assertEqual(decision["option_type"], "CE")
+
+    def test_directional_decision_distinguishes_no_signal_and_missing_snapshot(self):
+        no_signal = build_directional_spread_decision(
+            None, self.expiry, "s1", [], [],
+        )
+        self.assertEqual(no_signal["event"], "NO_DIRECTIONAL_SIGNAL")
+        no_snapshot = build_directional_spread_decision(
+            "bullish", self.expiry, None, [], [],
+        )
+        self.assertEqual(no_snapshot["event"], "NO_MARKET_DATA")
 
     def test_empty_quote_batch_is_no_market_data(self):
         audit = build_spread_candidates_with_audit([], [])
