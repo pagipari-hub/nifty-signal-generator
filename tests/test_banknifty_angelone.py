@@ -1,8 +1,10 @@
+import datetime as dt
 import unittest
 
 from banknifty_intraday.angelone import (
     MARKET_DATA_MAX_TOKENS,
     fetch_banknifty_quote_snapshot,
+    fetch_banknifty_index_candles,
     normalize_option_contracts,
     resolve_banknifty_index_contract,
 )
@@ -13,6 +15,13 @@ class FakeSmartAPI:
         self.response = response
         self.error = error
         self.calls = []
+        self.candle_calls = []
+
+    def getCandleData(self, params):
+        self.candle_calls.append(params)
+        if self.error:
+            raise self.error
+        return self.response
 
     def getMarketData(self, mode, exchange_tokens):
         self.calls.append((mode, exchange_tokens))
@@ -51,6 +60,32 @@ class BankNiftyAngelOneTests(unittest.TestCase):
         self.assertEqual([item["strike"] for item in found], [47700.0, 48000.0])
         self.assertTrue(all(item["lot_size"] == 30 for item in found))
         self.assertEqual(normalize_option_contracts(self.contracts, "2027-01-28", "CE"), [])
+
+    def test_fetches_index_candles_using_nse_not_nfo(self):
+        api = FakeSmartAPI({
+            "status": True,
+            "data": [["2026-12-28 09:15", 50000, 50100, 49900, 50050, 0]],
+        })
+        result = fetch_banknifty_index_candles(
+            api, self.index,
+            dt.datetime(2026, 12, 28, 9, 15),
+            dt.datetime(2026, 12, 28, 9, 20),
+        )
+        self.assertEqual(result["event"], "INDEX_CANDLES_READY")
+        self.assertEqual(api.candle_calls[0]["exchange"], "NSE")
+        self.assertEqual(api.candle_calls[0]["symboltoken"], "99926009")
+        self.assertEqual(result["candles"][0]["close"], 50050)
+
+    def test_index_candle_fetch_rejects_invalid_time_range(self):
+        api = FakeSmartAPI({"status": True, "data": []})
+        result = fetch_banknifty_index_candles(
+            api, self.index,
+            dt.datetime(2026, 12, 28, 9, 20),
+            dt.datetime(2026, 12, 28, 9, 15),
+        )
+        self.assertEqual(result["event"], "NO_MARKET_DATA")
+        self.assertEqual(result["reason"], "INVALID_IST_CANDLE_TIME_RANGE")
+        self.assertEqual(api.candle_calls, [])
 
     def test_fetches_index_and_options_in_one_market_data_request(self):
         api = FakeSmartAPI({
