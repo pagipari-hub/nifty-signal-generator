@@ -3,6 +3,7 @@ import unittest
 
 from banknifty_intraday.strategy import (
     build_spread_candidates,
+    build_spread_candidates_with_audit,
     can_fire_pdl,
     can_scan_for_new_signal,
     compute_pending_signal,
@@ -62,6 +63,40 @@ class BankNiftySpreadTests(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]["net_credit"], 160.5)
         self.assertEqual(found[0]["max_loss_per_unit"], 139.5)
+
+    def test_moves_hedge_farther_until_credit_clears_then_stops(self):
+        short = self.quote("S", 48000, "PE", 299)
+        hedges = [
+            self.quote("H_NEAR", 47900, "PE", 180),  # credit 119: retry
+            self.quote("H_PASS", 47800, "PE", 130),  # credit 169: select
+            self.quote("H_FAR", 47700, "PE", 100),   # must not be reached
+        ]
+        audit = build_spread_candidates_with_audit([short], hedges)
+        self.assertEqual(audit["event"], "SPREAD_CANDIDATES_FOUND")
+        self.assertEqual(audit["valid_candidate_count"], 1)
+        candidate = audit["candidates"][0]
+        self.assertEqual(candidate["hedge_leg"]["symbol"], "H_PASS")
+        self.assertEqual(candidate["net_credit"], 169)
+        self.assertEqual(candidate["hedge_strikes_examined"], 2)
+        self.assertEqual(audit["counts"]["hedges_tried_credit_at_or_below_160"], 1)
+        self.assertEqual(audit["short_option_audits"][0]["credit_threshold_retries"], 1)
+
+    def test_exhausted_hedge_ladder_logs_no_valid_pair_not_a_premium_rejection(self):
+        short = self.quote("S", 48000, "PE", 299)
+        hedges = [
+            self.quote("H1", 47900, "PE", 180),
+            self.quote("H2", 47800, "PE", 150),
+        ]
+        audit = build_spread_candidates_with_audit([short], hedges)
+        self.assertEqual(audit["event"], "NO_VALID_SPREAD_PAIR")
+        self.assertEqual(audit["valid_candidate_count"], 0)
+        self.assertEqual(audit["counts"]["hedges_tried_credit_at_or_below_160"], 2)
+        self.assertEqual(audit["counts"]["short_options_exhausted_without_pair"], 1)
+        self.assertEqual(audit["short_option_audits"][0]["reason"], "HEDGE_LADDER_EXHAUSTED")
+
+    def test_empty_quote_batch_is_no_market_data(self):
+        audit = build_spread_candidates_with_audit([], [])
+        self.assertEqual(audit["event"], "NO_MARKET_DATA")
 
     def test_rejects_boundary_and_wrong_side_and_stale_snapshot(self):
         self.assertEqual(build_spread_candidates(
