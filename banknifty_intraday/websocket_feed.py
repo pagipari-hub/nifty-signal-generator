@@ -267,3 +267,101 @@ def collect_banknifty_websocket_snapshot(
         "reason": final_check.get("reason", "WEBSOCKET_COLLECTION_TIMEOUT") if final_check.get("event") != "QUOTE_SNAPSHOT_READY" else None,
         "timed_out": not bool(result),
     }
+
+
+
+def scan_banknifty_credit_spread_websocket(
+    auth_token: str,
+    api_key: str,
+    client_code: str,
+    feed_token: str,
+    index_contract: Mapping[str, Any],
+    option_contracts: Iterable[Mapping[str, Any]],
+    direction: str | None,
+    expiry: dt.date | str,
+    timeout_seconds: float,
+    max_age_ms: int,
+    max_skew_ms: int,
+    session_date: dt.date | str | None = None,
+    signal_source: str | None = None,
+    signal_id: str | None = None,
+    audit_log_path: str | None = None,
+    websocket_factory: Any | None = None,
+) -> dict[str, Any]:
+    """Collect a WebSocket quote cohort and run the approved spread selector."""
+    from .strategy import build_directional_spread_decision
+
+    def finish(decision: dict[str, Any]) -> dict[str, Any]:
+        if audit_log_path:
+            try:
+                from .decision_log import append_decision_event
+                decision["decision_log"] = append_decision_event(audit_log_path, decision)
+            except Exception as exc:
+                decision["decision_log"] = {
+                    "status": "FAILED",
+                    "path": audit_log_path,
+                    "error": type(exc).__name__,
+                }
+        return decision
+
+    normalized_direction = str(direction or "").strip().lower()
+    option_type_by_direction = {"bullish": "PE", "bearish": "CE"}
+    if normalized_direction not in option_type_by_direction:
+        return finish({
+            "event": "NO_DIRECTIONAL_SIGNAL" if not normalized_direction else "INVALID_DIRECTION",
+            "direction": normalized_direction or None,
+            "reason": "direction_must_be_bullish_or_bearish",
+        })
+    option_type = option_type_by_direction[normalized_direction]
+    expiry_code = expiry.strftime("%d%b%Y").upper() if isinstance(expiry, dt.date) else str(expiry).upper()
+    contracts = [
+        item for item in option_contracts
+        if str(item.get("option_type", "")).upper() == option_type
+        and str(item.get("expiry", "")).upper() in {expiry_code, str(expiry).upper()}
+    ]
+    if not contracts:
+        return finish({
+            "event": "NO_MARKET_DATA",
+            "reason": "NO_OPTION_CONTRACTS_FOR_DIRECTION_AND_EXPIRY",
+            "direction": normalized_direction,
+            "option_type": option_type,
+            "expiry": expiry_code,
+        })
+
+    snapshot = collect_banknifty_websocket_snapshot(
+        auth_token,
+        api_key,
+        client_code,
+        feed_token,
+        index_contract,
+        contracts,
+        timeout_seconds,
+        max_age_ms,
+        max_skew_ms,
+        websocket_factory=websocket_factory,
+    )
+    if snapshot.get("event") != "QUOTE_SNAPSHOT_READY":
+        return finish({
+            **snapshot,
+            "direction": normalized_direction,
+            "option_type": option_type,
+            "expiry": expiry_code,
+            "session_date": str(session_date) if session_date is not None else None,
+            "signal_source": signal_source,
+            "signal_id": signal_id,
+        })
+
+    quotes = snapshot["option_quotes"]
+    decision = build_directional_spread_decision(
+        normalized_direction,
+        expiry,
+        snapshot["snapshot_id"],
+        quotes,
+        quotes,
+        session_date=session_date,
+        signal_source=signal_source,
+        signal_id=signal_id,
+    )
+    decision["index_spot_ltp"] = snapshot["index"]["ltp"]
+    decision["quote_snapshot"] = snapshot
+    return finish(decision)
