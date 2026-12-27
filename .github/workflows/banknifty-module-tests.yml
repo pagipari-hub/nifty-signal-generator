@@ -32,5 +32,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Compile Bank Nifty modules and feed-check script
+        run: python -m compileall -q banknifty_intraday scripts/banknifty_feed_check.py
       - name: Run isolated Bank Nifty rule tests
         run: python -m unittest discover -s tests -p "test_banknifty*.py" -v
