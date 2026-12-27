@@ -3,12 +3,15 @@ import unittest
 
 from banknifty_intraday.strategy import (
     build_spread_candidates,
+    can_fire_pdl,
+    can_scan_for_new_signal,
     compute_pending_signal,
     compute_pending_signal_pdl,
     tighten_supertrend_stop,
     is_fresh_crossover_signal,
     is_fresh_pdl_breakdown_signal,
     nearest_available_strike,
+    pending_signal_action,
     resolve_option_contract,
     should_exit_spread,
     tighten_supertrend_stop,
@@ -112,6 +115,38 @@ class BankNiftySignalAndExitTests(unittest.TestCase):
         self.assertEqual(signal["entry_limit"], 205.0)
         self.assertEqual(signal["net_credit"], 165.0)
         self.assertEqual(signal["signal_source"], "PDL")
+
+    def test_nifty_pending_order_precedence_and_cutoffs_are_preserved(self):
+        active = {"signal_source": "EMA_VWAP", "entry_limit": 210}
+        invalid_setup = [{"ema5": 101, "vwap": 100, "ema25": 102}]
+        latest = {"high": 211}
+        # Fill wins over an invalidated EMA/VWAP setup.
+        self.assertEqual(
+            pending_signal_action(active, latest, invalid_setup, 0, dt.time(10, 0))["action"],
+            "FILL",
+        )
+        # PDL pending orders do not have the EMA/VWAP cancellation check.
+        pdl = {"signal_source": "PDL", "entry_limit": 210}
+        self.assertEqual(
+            pending_signal_action(pdl, {"high": 200}, invalid_setup, 0, dt.time(10, 0))["action"],
+            "REST",
+        )
+        self.assertEqual(
+            pending_signal_action(active, {"high": 200}, invalid_setup, 0, dt.time(10, 0))["action"],
+            "CANCEL_SETUP",
+        )
+        self.assertEqual(
+            pending_signal_action(pdl, {"high": 200}, [], 4, dt.time(10, 0))["action"],
+            "EXPIRE",
+        )
+        self.assertEqual(
+            pending_signal_action(pdl, {"high": 250}, [], 0, dt.time(15, 20))["action"],
+            "CANCEL_EOD",
+        )
+        self.assertTrue(can_scan_for_new_signal(dt.time(14, 54)))
+        self.assertFalse(can_scan_for_new_signal(dt.time(14, 55)))
+        self.assertTrue(can_fire_pdl("PE", {}))
+        self.assertFalse(can_fire_pdl("PE", {"PE": True}))
 
     def test_supertrend_stop_only_tightens_and_eod_has_priority(self):
         self.assertEqual(tighten_supertrend_stop(250, 240), 240)
