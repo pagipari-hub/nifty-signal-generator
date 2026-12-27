@@ -9,6 +9,7 @@ import sys
 
 import angelone_client as ac
 from banknifty_intraday.angelone import (
+    fetch_banknifty_index_candles,
     normalize_option_contracts,
     resolve_banknifty_index_contract,
 )
@@ -64,14 +65,40 @@ def main() -> int:
                     max_age_ms=args.max_age_ms,
                     max_skew_ms=args.max_skew_ms,
                 )
+                now_ist = dt.datetime.now()
+                candle_check = fetch_banknifty_index_candles(
+                    smart_api,
+                    index_contract,
+                    now_ist - dt.timedelta(days=7),
+                    now_ist,
+                )
+                candle_rows = candle_check.get("candles", [])
+                candle_summary = {
+                    "event": candle_check.get("event"),
+                    "reason": candle_check.get("reason"),
+                    "candle_count": len(candle_rows),
+                    "latest_candle_time": candle_rows[-1]["time"] if candle_rows else None,
+                    "latest_candle_volume": candle_rows[-1]["volume"] if candle_rows else None,
+                    "positive_volume_candle_count": sum(
+                        1 for candle in candle_rows if candle["volume"] > 0
+                    ),
+                }
                 result = {
                     **snapshot,
-                    "session_date_ist": dt.datetime.now().astimezone().date().isoformat(),
+                    "session_date_ist": now_ist.date().isoformat(),
                     "expiry": args.expiry,
                     "option_type": args.option_type,
                     "index_contract": index_contract,
                     "option_contract_count": len(contracts),
+                    "index_candle_check": candle_summary,
                 }
+                if (
+                    snapshot.get("event") == "QUOTE_SNAPSHOT_READY"
+                    and candle_check.get("event") == "INDEX_CANDLES_READY"
+                ):
+                    result["event"] = "BANKNIFTY_FEED_CHECK_READY"
+                else:
+                    result["event"] = "BANKNIFTY_FEED_CHECK_INCOMPLETE"
 
         with open(report_path, "w", encoding="utf-8") as handle:
             json.dump(result, handle, indent=2, sort_keys=True, default=str)
@@ -79,12 +106,13 @@ def main() -> int:
         print(json.dumps({
             "event": result.get("event"),
             "reason": result.get("reason"),
+            "index_candle_check": result.get("index_candle_check"),
             "option_contract_count": result.get("option_contract_count"),
             "requested_token_count": result.get("requested_token_count"),
             "index_spot_ltp": (result.get("index") or {}).get("ltp"),
             "snapshot_id": result.get("snapshot_id"),
         }, indent=2))
-        return 0 if result.get("event") == "QUOTE_SNAPSHOT_READY" else 1
+        return 0 if result.get("event") == "BANKNIFTY_FEED_CHECK_READY" else 1
     except Exception as exc:
         failure = {
             "event": "FEED_CHECK_FAILED",
