@@ -815,6 +815,57 @@ def compute_pending_signal_pdl(
     }
 
 
+
+def prepare_pending_signal(
+    trigger_candle: Mapping[str, Any],
+    short_leg: Mapping[str, Any],
+    hedge_quotes: Iterable[Mapping[str, Any]],
+    signal_source: str = "EMA_VWAP",
+    pdl: float | None = None,
+) -> dict[str, Any]:
+    """Select a hedge using actual entry credit, then build the pending signal."""
+    source = str(signal_source).upper()
+    if source == "PDL" and pdl is None:
+        return {"event": "NO_MARKET_DATA", "reason": "PDL_NOT_AVAILABLE"}
+    hedge_audit = select_hedge_for_pending_entry(
+        trigger_candle, short_leg, hedge_quotes, signal_source=source
+    )
+    if hedge_audit.get("event") != "PENDING_ENTRY_HEDGE_SELECTED":
+        return hedge_audit
+    selected = hedge_audit["selected"]
+    try:
+        if source == "PDL":
+            pending = compute_pending_signal_pdl(
+                trigger_candle,
+                short_leg,
+                selected["hedge_leg"],
+                selected["hedge_entry_price"],
+                float(pdl),
+            )
+        elif source == "EMA_VWAP":
+            pending = compute_pending_signal(
+                trigger_candle,
+                short_leg,
+                selected["hedge_leg"],
+                selected["hedge_entry_price"],
+            )
+        else:
+            return {"event": "INVALID_SIGNAL_SOURCE", "reason": "EXPECTED_EMA_VWAP_OR_PDL"}
+    except (KeyError, TypeError, ValueError) as exc:
+        return {
+            "event": "PENDING_SIGNAL_REJECTED",
+            "reason": str(exc),
+            "hedge_selection_audit": hedge_audit,
+        }
+    pending["hedge_selection_audit"] = hedge_audit
+    return {
+        "event": "BANKNIFTY_PENDING_SIGNAL_READY",
+        "signal_source": source,
+        "pending_signal": pending,
+        "hedge_selection_audit": hedge_audit,
+    }
+
+
 def compute_supertrend_upper(candles: Sequence[Mapping[str, Any]], period: int = SUPERTREND_ATR_PERIOD,
                              multiplier: float = SUPERTREND_MULTIPLIER) -> float | None:
     """Return the latest final upper band using Nifty's Wilder-EWM recurrence."""
