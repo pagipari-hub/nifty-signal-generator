@@ -1,0 +1,100 @@
+import datetime as dt
+import unittest
+
+from banknifty_intraday.strategy import (
+    build_spread_candidates,
+    compute_pending_signal,
+    compute_pending_signal_pdl,
+    is_fresh_crossover_signal,
+    is_fresh_pdl_breakdown_signal,
+    nearest_available_strike,
+    resolve_option_contract,
+    should_exit_spread,
+    tighten_supertrend_stop,
+)
+
+
+class BankNiftyContractTests(unittest.TestCase):
+    def setUp(self):
+        self.expiry = dt.date(2027, 1, 28)
+        self.master = [
+            {
+                "name": "BANKNIFTY", "exch_seg": "NFO", "instrumenttype": "OPTIDX",
+                "expiry": "28JAN2027", "symbol": "BANKNIFTY28JAN2748000PE",
+                "strike": "4800000", "token": "1001", "lotsize": "30",
+            },
+            {
+                "name": "BANKNIFTY", "exch_seg": "NFO", "instrumenttype": "OPTIDX",
+                "expiry": "28JAN2027", "symbol": "BANKNIFTY28JAN2747700PE",
+                "strike": "4770000", "token": "1002", "lotsize": "30",
+            },
+        ]
+
+    def test_resolves_exact_banknifty_contract_and_real_lot_size(self):
+        contract = resolve_option_contract(self.master, self.expiry, 48000, "PE")
+        self.assertEqual(contract["token"], "1001")
+        self.assertEqual(contract["lot_size"], 30)
+
+    def test_does_not_fall_back_to_nifty_or_guessed_lot_size(self):
+        self.assertIsNone(resolve_option_contract(self.master, self.expiry, 48100, "PE"))
+        self.assertIsNone(resolve_option_contract([], self.expiry, 48000, "PE"))
+
+    def test_nearest_strike_uses_actual_ladder(self):
+        self.assertEqual(nearest_available_strike(47940, [47800, 47900, 48000]), 47900)
+
+
+class BankNiftySpreadTests(unittest.TestCase):
+    def quote(self, symbol, strike, option_type, ltp, snapshot="s1"):
+        return {
+            "symbol": symbol, "token": symbol, "strike": strike,
+            "option_type": option_type, "expiry": "2027-01-28",
+            "lot_size": 30, "ltp": ltp, "snapshot_id": snapshot,
+        }
+
+    def test_only_strictly_eligible_put_credit_spread_passes(self):
+        shorts = [self.quote("S", 48000, "PE", 299.5)]
+        hedges = [self.quote("H", 47700, "PE", 139.0)]
+        found = build_spread_candidates(shorts, hedges)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["net_credit"], 160.5)
+        self.assertEqual(found[0]["max_loss_per_unit"], 139.5)
+
+    def test_rejects_boundary_and_wrong_side_and_stale_snapshot(self):
+        self.assertEqual(build_spread_candidates(
+            [self.quote("S", 48000, "PE", 300)],
+            [self.quote("H", 47700, "PE", 100)],
+        ), [])
+        self.assertEqual(build_spread_candidates(
+            [self.quote("S", 48000, "PE", 299)],
+            [self.quote("H", 47700, "PE", 139)],
+        ), [])
+        self.assertEqual(build_spread_candidates(
+            [self.quote("S", 48000, "PE", 299)],
+            [self.quote("H", 48100, "PE", 100)],
+        ), [])
+        self.assertEqual(build_spread_candidates(
+            [self.quote("S", 48000, "PE", 299)],
+            [self.quote("H", 47700, "PE", 100, snapshot="s2")],
+        ), [])
+
+
+class BankNiftySignalAndExitTests(unittest.TestCase):
+    def setUp(self):
+        self.short = {"symbol": "SHORT", "token": "1", "strike": 48000, "option_type": "PE"}
+        self.hedge = {"symbol": "HEDGE", "token": "2", "strike": 47700, "option_type": "PE"}
+
+    def test_fresh_ema_vwap_transition(self):
+        old = {"ema5": 101, "vwap": 100, "ema25": 102}
+        new = {"ema5": 99, "vwap": 100, "ema25": 102}
+        self.assertTrue(is_fresh_crossover_signal([old, new]))
+        self.assertFalse(is_fresh_crossover_signal([new, new]))
+
+    def test_pdl_requires_confirmed_cross_below(self):
+        self.assertTrue(is_fresh_pdl_breakdown_signal([{"close": 101}, {"close": 99}], 100))
+        self.assertFalse(is_fresh_pdl_breakdown_signal([{"close": 99}, {"close": 98}], 100))
+
+    def test_entry_filter_is_applied_to_actual_proposed_entry(self):
+        candle = {"low": 200, "high": 240, "vwap": 230, "close": 210}
+        signal = compute_pending_signal(candle, self.short, self.hedge, 70)
+        self.assertEqual(signal["entry_limit"], 216.0)
+        self.assertEqual(signal["net_credit"], 146.0)  # below gate must fail
