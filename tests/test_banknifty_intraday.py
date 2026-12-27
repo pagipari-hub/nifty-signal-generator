@@ -81,8 +81,10 @@ class BankNiftySpreadTests(unittest.TestCase):
 
 class BankNiftySignalAndExitTests(unittest.TestCase):
     def setUp(self):
-        self.short = {"symbol": "SHORT", "token": "1", "strike": 48000, "option_type": "PE"}
-        self.hedge = {"symbol": "HEDGE", "token": "2", "strike": 47700, "option_type": "PE"}
+        self.short = {"symbol": "SHORT", "token": "1", "strike": 48000, "option_type": "PE",
+                      "expiry": "2027-01-28", "lot_size": 30}
+        self.hedge = {"symbol": "HEDGE", "token": "2", "strike": 47700, "option_type": "PE",
+                      "expiry": "2027-01-28", "lot_size": 30}
 
     def test_fresh_ema_vwap_transition(self):
         old = {"ema5": 101, "vwap": 100, "ema25": 102}
