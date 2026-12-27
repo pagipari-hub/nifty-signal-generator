@@ -1,0 +1,202 @@
+"""Angel One Bank Nifty market-data adapter.
+
+Read-only only: resolves Bank Nifty instruments from the current master and
+fetches a single LTP batch. It never places, modifies, or cancels orders.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import math
+from typing import Any, Iterable, Mapping
+
+from .strategy import BANKNIFTY_NAME, _expiry_code
+
+MARKET_DATA_MAX_TOKENS = 50
+
+
+def resolve_banknifty_index_contract(
+    instruments: Iterable[Mapping[str, Any]],
+) -> dict[str, str] | None:
+    """Resolve the Bank Nifty cash-index record from the supplied live master.
+
+    No token fallback is hardcoded. A unique NSE AMXIDX BANKNIFTY / Nifty
+    Bank record is required; missing or ambiguous records fail closed.
+    """
+    matches = []
+    for row in instruments:
+        if (
+            str(row.get("name", "")).upper() == BANKNIFTY_NAME
+            and str(row.get("symbol", "")).strip().lower() == "nifty bank"
+            and str(row.get("exch_seg", "")).upper() == "NSE"
+            and str(row.get("instrumenttype", "")).upper() == "AMXIDX"
+            and not str(row.get("expiry", "")).strip()
+        ):
+            token = str(row.get("token", "")).strip()
+            if token:
+                matches.append({
+                    "name": BANKNIFTY_NAME,
+                    "symbol": str(row["symbol"]),
+                    "token": token,
+                    "exchange": "NSE",
+                    "instrumenttype": "AMXIDX",
+                })
+    return matches[0] if len(matches) == 1 else None
+
+
+def normalize_option_contracts(
+    instruments: Iterable[Mapping[str, Any]],
+    expiry: dt.date | str,
+    option_type: str,
+) -> list[dict[str, Any]]:
+    """Return verified listed BANKNIFTY option contracts for one expiry/type."""
+    option_type = str(option_type).upper()
+    if option_type not in {"CE", "PE"}:
+        raise ValueError("option_type must be CE or PE")
+    expiry_code = _expiry_code(expiry)
+    contracts = []
+    seen_tokens = set()
+    for row in instruments:
+        if (
+            str(row.get("name", "")).upper() != BANKNIFTY_NAME
+            or str(row.get("exch_seg", "")).upper() != "NFO"
+            or str(row.get("instrumenttype", "")).upper() != "OPTIDX"
+            or str(row.get("expiry", "")).upper() != expiry_code
+            or not str(row.get("symbol", "")).upper().endswith(option_type)
+        ):
+            continue
+        try:
+            token = str(row["token"]).strip()
+            symbol = str(row["symbol"]).strip()
+            strike = float(row["strike"]) / 100.0
+            lot_size = int(row["lotsize"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not token or not symbol or token in seen_tokens or not math.isfinite(strike) or strike <= 0 or lot_size <= 0:
+            continue
+        seen_tokens.add(token)
+        contracts.append({
+            "name": BANKNIFTY_NAME,
+            "symbol": symbol,
+            "token": token,
+            "strike": strike,
+            "option_type": option_type,
+            "expiry": expiry_code,
+            "lot_size": lot_size,
+            "exchange": "NFO",
+        })
+    return sorted(contracts, key=lambda item: (item["strike"], item["symbol"]))
+
+
+def fetch_banknifty_quote_snapshot(
+    smart_api: Any,
+    index_contract: Mapping[str, Any],
+    option_contracts: Iterable[Mapping[str, Any]],
+    snapshot_id: str | None = None,
+) -> dict[str, Any]:
+    """Fetch index + option LTPs in one Angel One market-data API request.
+
+    Angel One's documented market-data endpoint supports up to 50 tokens in
+    one request. The function refuses larger universes rather than silently
+    splitting them into independently timed snapshots and mixing their prices.
+    A partial response is rejected as NO_MARKET_DATA; no partial candidate
+    selection is permitted.
+    """
+    options = list(option_contracts)
+    if (
+        str(index_contract.get("exchange", "")).upper() != "NSE"
+        or not str(index_contract.get("token", "")).strip()
+        or not str(index_contract.get("symbol", "")).strip()
+    ):
+        return {"event": "NO_MARKET_DATA", "reason": "INVALID_BANKNIFTY_INDEX_CONTRACT"}
+    tokens = [str(index_contract["token"])] + [str(item.get("token", "")) for item in options]
+    if any(not token for token in tokens) or len(tokens) != len(set(tokens)):
+        return {"event": "NO_MARKET_DATA", "reason": "MISSING_OR_DUPLICATE_INSTRUMENT_TOKEN"}
+    if len(tokens) > MARKET_DATA_MAX_TOKENS:
+        return {
+            "event": "QUOTE_BATCH_LIMIT_EXCEEDED",
+            "reason": "SINGLE_SNAPSHOT_LIMIT_IS_50_TOKENS",
+            "requested_token_count": len(tokens),
+            "maximum_token_count": MARKET_DATA_MAX_TOKENS,
+        }
+    if not options:
+        return {"event": "NO_MARKET_DATA", "reason": "NO_OPTION_CONTRACTS_SUPPLIED"}
+
+    exchange_tokens = {
+        "NSE": [str(index_contract["token"])],
+        "NFO": [str(item["token"]) for item in options],
+    }
+    try:
+        response = smart_api.getMarketData("LTP", exchange_tokens)
+    except Exception as exc:
+        return {
+            "event": "NO_MARKET_DATA",
+            "reason": "ANGELONE_MARKET_DATA_REQUEST_FAILED",
+            "error": type(exc).__name__,
+        }
+    if not isinstance(response, Mapping) or response.get("status") is not True:
+        return {
+            "event": "NO_MARKET_DATA",
+            "reason": "ANGELONE_MARKET_DATA_UNSUCCESSFUL",
+            "error_code": response.get("errorcode") if isinstance(response, Mapping) else None,
+            "message": response.get("message") if isinstance(response, Mapping) else None,
+        }
+
+    data = response.get("data") or {}
+    fetched = data.get("fetched") or []
+    by_token = {}
+    for quote in fetched:
+        token = str(quote.get("symbolToken", quote.get("symboltoken", "")))
+        if token:
+            by_token[token] = quote
+    missing = [token for token in tokens if token not in by_token]
+    if missing:
+        return {
+            "event": "NO_MARKET_DATA",
+            "reason": "PARTIAL_ANGELONE_QUOTE_RESPONSE",
+            "missing_tokens": missing,
+            "requested_token_count": len(tokens),
+            "fetched_token_count": len(by_token),
+        }
+
+    try:
+        index_ltp = float(by_token[str(index_contract["token"])]["ltp"])
+        if not math.isfinite(index_ltp) or index_ltp <= 0:
+            raise ValueError("invalid index LTP")
+        normalized_options = []
+        for contract in options:
+            ltp = float(by_token[str(contract["token"])]["ltp"])
+            if not math.isfinite(ltp) or ltp <= 0:
+                raise ValueError("invalid option LTP")
+            normalized_options.append({
+                "symbol": str(contract["symbol"]),
+                "token": str(contract["token"]),
+                "strike": float(contract["strike"]),
+                "option_type": str(contract["option_type"]).upper(),
+                "expiry": str(contract["expiry"]),
+                "lot_size": int(contract["lot_size"]),
+                "ltp": ltp,
+            })
+    except (KeyError, TypeError, ValueError):
+        return {
+            "event": "NO_MARKET_DATA",
+            "reason": "INVALID_OR_NONPOSITIVE_LTP_IN_RESPONSE",
+        }
+
+    resolved_snapshot_id = snapshot_id or dt.datetime.now(dt.timezone.utc).isoformat(timespec="microseconds")
+    for quote in normalized_options:
+        quote["snapshot_id"] = resolved_snapshot_id
+    return {
+        "event": "QUOTE_SNAPSHOT_READY",
+        "snapshot_id": resolved_snapshot_id,
+        "request_mode": "LTP",
+        "request_count": 1,
+        "requested_token_count": len(tokens),
+        "index": {
+            "symbol": str(index_contract["symbol"]),
+            "token": str(index_contract["token"]),
+            "exchange": "NSE",
+            "ltp": index_ltp,
+            "snapshot_id": resolved_snapshot_id,
+        },
+        "option_quotes": normalized_options,
+    }
