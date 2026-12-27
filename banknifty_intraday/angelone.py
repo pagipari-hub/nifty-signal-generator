@@ -102,8 +102,9 @@ def fetch_banknifty_quote_snapshot(
     selection is permitted.
     """
     options = list(option_contracts)
+    index_exchange = str(index_contract.get("exchange", index_contract.get("exch_seg", ""))).upper()
     if (
-        str(index_contract.get("exchange", "")).upper() != "NSE"
+        index_exchange != "NSE"
         or not str(index_contract.get("token", "")).strip()
         or not str(index_contract.get("symbol", "")).strip()
     ):
