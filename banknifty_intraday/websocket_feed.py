@@ -234,7 +234,15 @@ def collect_banknifty_websocket_snapshot(
     socket.on_data = on_data
     socket.on_error = on_error
     socket.on_close = on_close
-    worker = threading.Thread(target=socket.connect, daemon=True)
+
+    def run_socket() -> None:
+        try:
+            socket.connect()
+        except Exception as exc:
+            errors.append("CONNECT:" + type(exc).__name__)
+            completed.set()
+
+    worker = threading.Thread(target=run_socket, daemon=True)
     worker.start()
     completed.wait(timeout_seconds)
     try:
