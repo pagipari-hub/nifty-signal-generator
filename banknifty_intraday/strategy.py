@@ -198,6 +198,74 @@ def build_spread_candidates(
     return candidates
 
 
+
+def select_best_spread_candidate(candidates: Iterable[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """Select the valid pair with the lowest maximum loss per lot.
+
+    Ties are resolved deterministically: higher net credit first, then
+    lexicographically by short and hedge symbols. The returned audit record
+    is intended for the strategy decision log, including the complete ranked
+    valid-candidate list and the selected pair's exact inputs.
+    """
+    valid = [dict(candidate) for candidate in candidates]
+    if not valid:
+        return None
+
+    def rank(candidate: Mapping[str, Any]) -> tuple[float, float, str, str]:
+        max_loss_per_lot = float(candidate["max_loss_per_unit"]) * int(candidate["lot_size"])
+        return (
+            max_loss_per_lot,
+            -float(candidate["net_credit"]),
+            str(candidate["short_leg"].get("symbol", "")),
+            str(candidate["hedge_leg"].get("symbol", "")),
+        )
+
+    ranked = sorted(valid, key=rank)
+    selected = ranked[0]
+    selected_max_loss_per_lot = float(selected["max_loss_per_unit"]) * int(selected["lot_size"])
+    return {
+        "event": "BANKNIFTY_SPREAD_PAIR_SELECTED",
+        "selection_rule": "minimum_max_loss_per_lot",
+        "tie_breakers": ["higher_net_credit", "short_symbol_ascending", "hedge_symbol_ascending"],
+        "thresholds": {
+            "short_premium_strictly_below": MAX_SHORT_PREMIUM,
+            "net_credit_strictly_above": MIN_NET_CREDIT,
+        },
+        "valid_candidate_count": len(ranked),
+        "ranked_candidates": [
+            {
+                "short_symbol": item["short_leg"].get("symbol"),
+                "hedge_symbol": item["hedge_leg"].get("symbol"),
+                "short_strike": item["short_leg"].get("strike"),
+                "hedge_strike": item["hedge_leg"].get("strike"),
+                "short_premium": item["short_premium"],
+                "hedge_premium": item["hedge_premium"],
+                "net_credit": item["net_credit"],
+                "spread_width": item["spread_width"],
+                "lot_size": item["lot_size"],
+                "max_loss_per_unit": item["max_loss_per_unit"],
+                "max_loss_per_lot": float(item["max_loss_per_unit"]) * int(item["lot_size"]),
+                "snapshot_id": item["snapshot_id"],
+            }
+            for item in ranked
+        ],
+        "selected": {
+            "short_symbol": selected["short_leg"].get("symbol"),
+            "hedge_symbol": selected["hedge_leg"].get("symbol"),
+            "short_strike": selected["short_leg"].get("strike"),
+            "hedge_strike": selected["hedge_leg"].get("strike"),
+            "short_premium": selected["short_premium"],
+            "hedge_premium": selected["hedge_premium"],
+            "net_credit": selected["net_credit"],
+            "spread_width": selected["spread_width"],
+            "lot_size": selected["lot_size"],
+            "max_loss_per_unit": selected["max_loss_per_unit"],
+            "max_loss_per_lot": selected_max_loss_per_lot,
+            "snapshot_id": selected["snapshot_id"],
+        },
+        "candidate": selected,
+    }
+
 def _condition_holds(row: Mapping[str, Any]) -> bool:
     try:
         return (
