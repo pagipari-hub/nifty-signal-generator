@@ -5,6 +5,9 @@ from banknifty_intraday.strategy import (
     build_spread_candidates,
     build_spread_candidates_with_audit,
     build_directional_spread_decision,
+    compute_squeeze_metrics,
+    is_sell_squeeze_blocked,
+    evaluate_previous_day_pdl,
     can_fire_pdl,
     can_scan_for_new_signal,
     compute_pending_signal,
@@ -132,6 +135,35 @@ class BankNiftySpreadTests(unittest.TestCase):
             "bullish", self.expiry, None, [], [],
         )
         self.assertEqual(no_snapshot["event"], "NO_MARKET_DATA")
+
+    def test_squeeze_gate_uses_atr14_ratio_and_fails_open_without_atr(self):
+        row = {"ema5": 99, "ema25": 102, "vwap": 100, "atr": 10}
+        metrics = compute_squeeze_metrics(row)
+        self.assertEqual(metrics["spread"], 3)
+        self.assertEqual(metrics["spread_atr_ratio"], 0.3)
+        blocked, _ = is_sell_squeeze_blocked(row)
+        self.assertTrue(blocked)
+        blocked_missing_atr, missing_metrics = is_sell_squeeze_blocked(
+            {"ema5": 99, "ema25": 102, "vwap": 100, "atr": 0}
+        )
+        self.assertFalse(blocked_missing_atr)
+        self.assertIsNone(missing_metrics["spread_atr_ratio"])
+
+    def test_pdl_quality_gate_requires_50000_previous_day_volume(self):
+        candles = [
+            {"low": 101, "volume": 25000},
+            {"low": 98, "volume": 25000},
+        ]
+        result = evaluate_previous_day_pdl(candles)
+        self.assertTrue(result["eligible"])
+        self.assertEqual(result["pdl"], 98)
+        self.assertEqual(result["total_volume"], 50000)
+        thin = evaluate_previous_day_pdl([{"low": 98, "volume": 49999}])
+        self.assertFalse(thin["eligible"])
+        self.assertIsNone(thin["pdl"])
+        self.assertEqual(thin["reason"], "PREVIOUS_DAY_VOLUME_BELOW_MINIMUM")
+        missing = evaluate_previous_day_pdl([])
+        self.assertEqual(missing["reason"], "NO_PREVIOUS_DAY_CANDLES")
 
     def test_empty_quote_batch_is_no_market_data(self):
         audit = build_spread_candidates_with_audit([], [])
