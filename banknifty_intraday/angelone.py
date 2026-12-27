@@ -87,6 +87,79 @@ def normalize_option_contracts(
     return sorted(contracts, key=lambda item: (item["strike"], item["symbol"]))
 
 
+
+def fetch_banknifty_index_candles(
+    smart_api: Any,
+    index_contract: Mapping[str, Any],
+    start_time: dt.datetime,
+    end_time: dt.datetime,
+) -> dict[str, Any]:
+    """Fetch 5-minute NSE candles for the dynamically resolved Bank Nifty index.
+
+    The existing Nifty candle helper is NFO-hardcoded; this adapter explicitly
+    uses NSE and the index token resolved from the current instrument master.
+    Datetimes must be naive IST wall-clock values, matching the repository's
+    existing Angel One candle workflow convention.
+    """
+    exchange = str(index_contract.get("exchange", index_contract.get("exch_seg", ""))).upper()
+    token = str(index_contract.get("token", "")).strip()
+    if exchange != "NSE" or not token:
+        return {"event": "NO_MARKET_DATA", "reason": "INVALID_BANKNIFTY_INDEX_CONTRACT"}
+    if (
+        not isinstance(start_time, dt.datetime)
+        or not isinstance(end_time, dt.datetime)
+        or start_time.tzinfo is not None
+        or end_time.tzinfo is not None
+        or end_time <= start_time
+    ):
+        return {"event": "NO_MARKET_DATA", "reason": "INVALID_IST_CANDLE_TIME_RANGE"}
+    params = {
+        "exchange": "NSE",
+        "symboltoken": token,
+        "interval": "FIVE_MINUTE",
+        "fromdate": start_time.strftime("%Y-%m-%d %H:%M"),
+        "todate": end_time.strftime("%Y-%m-%d %H:%M"),
+    }
+    try:
+        response = smart_api.getCandleData(params)
+    except Exception as exc:
+        return {
+            "event": "NO_MARKET_DATA",
+            "reason": "ANGELONE_INDEX_CANDLE_REQUEST_FAILED",
+            "error": type(exc).__name__,
+        }
+    if not isinstance(response, Mapping) or response.get("status") is not True:
+        return {
+            "event": "NO_MARKET_DATA",
+            "reason": "ANGELONE_INDEX_CANDLE_RESPONSE_UNSUCCESSFUL",
+            "error_code": response.get("errorcode") if isinstance(response, Mapping) else None,
+        }
+    candles = []
+    for row in response.get("data") or []:
+        try:
+            if len(row) < 6:
+                continue
+            candles.append({
+                "time": str(row[0]),
+                "open": float(row[1]),
+                "high": float(row[2]),
+                "low": float(row[3]),
+                "close": float(row[4]),
+                "volume": float(row[5]),
+            })
+        except (TypeError, ValueError):
+            continue
+    if not candles:
+        return {"event": "NO_MARKET_DATA", "reason": "NO_VALID_INDEX_CANDLES"}
+    return {
+        "event": "INDEX_CANDLES_READY",
+        "exchange": "NSE",
+        "token": token,
+        "interval": "FIVE_MINUTE",
+        "candles": candles,
+    }
+
+
 def fetch_banknifty_quote_snapshot(
     smart_api: Any,
     index_contract: Mapping[str, Any],
