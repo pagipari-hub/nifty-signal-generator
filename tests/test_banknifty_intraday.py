@@ -5,6 +5,7 @@ from banknifty_intraday.strategy import (
     build_spread_candidates,
     compute_pending_signal,
     compute_pending_signal_pdl,
+    tighten_supertrend_stop,
     is_fresh_crossover_signal,
     is_fresh_pdl_breakdown_signal,
     nearest_available_strike,
@@ -95,6 +96,30 @@ class BankNiftySignalAndExitTests(unittest.TestCase):
 
     def test_entry_filter_is_applied_to_actual_proposed_entry(self):
         candle = {"low": 200, "high": 240, "vwap": 230, "close": 210}
-        signal = compute_pending_signal(candle, self.short, self.hedge, 70)
+        with self.assertRaisesRegex(ValueError, "Net credit"):
+            compute_pending_signal(candle, self.short, self.hedge, 70)
+
+        signal = compute_pending_signal(candle, self.short, self.hedge, 50)
         self.assertEqual(signal["entry_limit"], 216.0)
-        self.assertEqual(signal["net_credit"], 146.0)  # below gate must fail
+        self.assertEqual(signal["net_credit"], 166.0)
+        self.assertEqual(signal["signal_source"], "EMA_VWAP")
+
+    def test_pdl_entry_uses_close_and_applies_same_credit_gate(self):
+        candle = {"low": 180, "high": 220, "vwap": 210, "close": 205}
+        signal = compute_pending_signal_pdl(candle, self.short, self.hedge, 40, 210)
+        self.assertEqual(signal["entry_limit"], 205.0)
+        self.assertEqual(signal["net_credit"], 165.0)
+        self.assertEqual(signal["signal_source"], "PDL")
+
+    def test_supertrend_stop_only_tightens_and_eod_has_priority(self):
+        self.assertEqual(tighten_supertrend_stop(250, 240), 240)
+        self.assertEqual(tighten_supertrend_stop(240, 255), 240)
+        self.assertEqual(
+            should_exit_spread(260, 250, dt.time(14, 55)),
+            "SUPERTREND_SL",
+        )
+        self.assertEqual(
+            should_exit_spread(260, 250, dt.time(15, 20)),
+            "EOD",
+        )
+        self.assertIsNone(should_exit_spread(240, 250, dt.time(15, 0)))
