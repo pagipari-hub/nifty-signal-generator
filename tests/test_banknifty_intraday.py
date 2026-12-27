@@ -10,6 +10,7 @@ from banknifty_intraday.strategy import (
     evaluate_previous_day_pdl,
     select_hedge_for_pending_entry,
     prepare_pending_signal,
+    evaluate_bearish_direction_signal,
     can_fire_pdl,
     can_scan_for_new_signal,
     compute_pending_signal,
@@ -271,6 +272,25 @@ class BankNiftySignalAndExitTests(unittest.TestCase):
                       "expiry": "2027-01-28", "lot_size": 30}
         self.hedge = {"symbol": "HEDGE", "token": "2", "strike": 47700, "option_type": "PE",
                       "expiry": "2027-01-28", "lot_size": 30}
+
+    def test_bearish_direction_signal_prioritizes_ema_then_pdl_fallback(self):
+        old = {"ema5": 101, "vwap": 100, "ema25": 102, "close": 101}
+        new = {"ema5": 99, "vwap": 100, "ema25": 102, "close": 99}
+        ema_signal = evaluate_bearish_direction_signal([old, new], pdl=100)
+        self.assertEqual(ema_signal["direction"], "bearish")
+        self.assertEqual(ema_signal["option_type"], "CE")
+        self.assertEqual(ema_signal["signal_source"], "EMA_VWAP")
+
+        pdl_signal = evaluate_bearish_direction_signal(
+            [{"close": 101}, {"close": 99}], pdl=100,
+        )
+        self.assertEqual(pdl_signal["signal_source"], "PDL")
+        self.assertEqual(pdl_signal["signal_priority"], 2)
+        already_used = evaluate_bearish_direction_signal(
+            [{"close": 101}, {"close": 99}], pdl=100,
+            pdl_fired_today={"CE": True},
+        )
+        self.assertEqual(already_used["event"], "NO_DIRECTIONAL_SIGNAL")
 
     def test_fresh_ema_vwap_transition(self):
         old = {"ema5": 101, "vwap": 100, "ema25": 102}
