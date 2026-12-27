@@ -94,6 +94,7 @@ when the state machine and execution adapter are implemented.
 - `scan_banknifty_credit_spread_websocket()` passes that validated cohort to
   the same direction-to-spread selector and can append the full decision to
   JSONL. REST LTP scanning remains limited to 50 instruments per request.
+- `.github/workflows/banknifty-feed-check.yml` is a manual, read-only feed smoke test. Supply expiry, option side, timeout, maximum tick age and maximum timestamp skew; it uploads the result JSON/JSONL as an artifact. It places no orders.
 - This remains read-only: no orders or webhook actions. The live-session
   WebSocket feed, actual token list and freshness/skew policy still require
   a market-session verification.
