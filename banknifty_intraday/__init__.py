@@ -61,3 +61,7 @@ __all__ += [
     "normalize_option_contracts",
     "resolve_banknifty_index_contract",
 ]
+
+from .decision_log import append_decision_event
+
+__all__ += ["append_decision_event"]
