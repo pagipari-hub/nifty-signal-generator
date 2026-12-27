@@ -12,7 +12,7 @@ on:
   pull_request:
     paths:
       - "banknifty_intraday/**"
-      - "tests/test_banknifty_intraday.py"
+      - "tests/test_banknifty*.py"
       - "README_BANKNIFTY.md"
       - ".github/workflows/banknifty-module-tests.yml"
   workflow_dispatch:
@@ -29,4 +29,4 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run isolated Bank Nifty rule tests
-        run: python -m unittest discover -s tests -p "test_banknifty_intraday.py" -v
+        run: python -m unittest discover -s tests -p "test_banknifty*.py" -v
