@@ -6,7 +6,7 @@ on:
       - feature/banknifty-intraday-credit-spreads
     paths:
       - "banknifty_intraday/**"
-      - "tests/test_banknifty_intraday.py"
+      - "tests/test_banknifty*.py"
       - "README_BANKNIFTY.md"
       - ".github/workflows/banknifty-module-tests.yml"
   pull_request:
