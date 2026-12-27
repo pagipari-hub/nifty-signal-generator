@@ -376,6 +376,111 @@ def select_best_spread_candidate(candidates: Iterable[Mapping[str, Any]]) -> dic
         "candidate": selected,
     }
 
+
+def build_directional_spread_decision(
+    direction: str | None,
+    expiry: dt.date | str,
+    snapshot_id: str | None,
+    short_quotes: Iterable[Mapping[str, Any]],
+    hedge_quotes: Iterable[Mapping[str, Any]],
+    session_date: dt.date | str | None = None,
+    signal_source: str | None = None,
+    signal_id: str | None = None,
+) -> dict[str, Any]:
+    """Connect a classified market direction to one auditable spread decision.
+
+    Direction mapping is explicit: bullish -> PE credit spread; bearish ->
+    CE credit spread. Only quotes from the requested expiry, option family,
+    and exact snapshot are considered. No signal or unusable quote context
+    can never be mistaken for a no-opportunity result.
+    """
+    normalized_direction = str(direction or "").strip().lower()
+    option_type_by_direction = {"bullish": "PE", "bearish": "CE"}
+    context = {
+        "underlying": BANKNIFTY_NAME,
+        "session_date": str(session_date) if session_date is not None else None,
+        "expiry": _expiry_code(expiry),
+        "direction": normalized_direction or None,
+        "signal_source": signal_source,
+        "signal_id": signal_id,
+        "snapshot_id": snapshot_id,
+    }
+    if normalized_direction not in option_type_by_direction:
+        return {
+            "event": "NO_DIRECTIONAL_SIGNAL" if not normalized_direction else "INVALID_DIRECTION",
+            **context,
+            "reason": "direction_must_be_bullish_or_bearish",
+            "valid_candidate_count": 0,
+        }
+    if not snapshot_id:
+        return {
+            "event": "NO_MARKET_DATA",
+            **context,
+            "reason": "MISSING_QUOTE_SNAPSHOT_ID",
+            "valid_candidate_count": 0,
+        }
+
+    option_type = option_type_by_direction[normalized_direction]
+    expiry_code = _expiry_code(expiry)
+    shorts = list(short_quotes)
+    hedges = list(hedge_quotes)
+    matching_shorts = [
+        q for q in shorts
+        if str(q.get("option_type", "")).upper() == option_type
+        and str(q.get("expiry", "")) in {expiry_code, str(expiry), str(expiry)[:10]}
+        and q.get("snapshot_id") == snapshot_id
+    ]
+    matching_hedges = [
+        q for q in hedges
+        if str(q.get("option_type", "")).upper() == option_type
+        and str(q.get("expiry", "")) in {expiry_code, str(expiry), str(expiry)[:10]}
+        and q.get("snapshot_id") == snapshot_id
+    ]
+    if not matching_shorts or not matching_hedges:
+        return {
+            "event": "NO_MARKET_DATA",
+            **context,
+            "option_type": option_type,
+            "reason": "NO_QUOTES_FOR_REQUESTED_EXPIRY_DIRECTION_AND_SNAPSHOT",
+            "input_short_quote_count": len(shorts),
+            "input_hedge_quote_count": len(hedges),
+            "matching_short_quote_count": len(matching_shorts),
+            "matching_hedge_quote_count": len(matching_hedges),
+            "valid_candidate_count": 0,
+        }
+
+    audit = build_spread_candidates_with_audit(matching_shorts, matching_hedges)
+    selected = select_best_spread_candidate(audit["candidates"])
+    if selected is None:
+        return {
+            "event": "NO_VALID_SPREAD_PAIR",
+            **context,
+            "option_type": option_type,
+            "reason": "ALL_ELIGIBLE_SHORT_OPTION_HEDGE_LADDERS_EXHAUSTED",
+            "input_short_quote_count": len(shorts),
+            "input_hedge_quote_count": len(hedges),
+            "matching_short_quote_count": len(matching_shorts),
+            "matching_hedge_quote_count": len(matching_hedges),
+            "search_audit": audit,
+            "selection_audit": None,
+            "valid_candidate_count": 0,
+        }
+
+    return {
+        "event": "BANKNIFTY_SPREAD_DECISION_READY",
+        **context,
+        "option_type": option_type,
+        "input_short_quote_count": len(shorts),
+        "input_hedge_quote_count": len(hedges),
+        "matching_short_quote_count": len(matching_shorts),
+        "matching_hedge_quote_count": len(matching_hedges),
+        "search_audit": audit,
+        "selection_audit": selected,
+        "valid_candidate_count": audit["valid_candidate_count"],
+        "selected_candidate": selected["candidate"],
+    }
+
+
 def _condition_holds(row: Mapping[str, Any]) -> bool:
     try:
         return (
