@@ -73,6 +73,9 @@ when the state machine and execution adapter are implemented.
   through SmartAPI `getMarketData("LTP", ...)`. It refuses more than 50 tokens
   in one request and rejects partial responses. It will not split a larger
   chain into unrelated snapshots or mix prices from separate requests.
+- `scan_banknifty_credit_spread()` connects the supplied directional signal,
+  one quote snapshot and the deterministic spread selector. It does not
+  generate or guess the directional signal.
 - This is a read-only adapter. It does not authenticate, place orders, or
   connect a WebSocket. The live-session response, current instrument-master
   contents and full option-chain coverage still require a market-session test.
