@@ -20,23 +20,32 @@ It does not modify the existing Nifty strategy and does not place orders.
 ## Dynamic pair selection and decision logging
 
 - There is no fixed strike offset or fixed spread width.
-- Enumerate all same-expiry, same-option-type, same-lot-size pairs where the
-  long leg is further OTM than the short leg.
-- A candidate is valid only when short premium is strictly below ₹300 and
-  short premium minus hedge premium is strictly above ₹160.
-- From valid candidates, select the pair with the lowest maximum loss per lot:
-  (spread width - net credit) × lot size.
+- Short options are eligible only when premium is strictly below ₹300.
+- For each eligible short, sort actual further-OTM hedge strikes nearest-first:
+  PE hedges from the nearest lower strike outward; CE hedges from the nearest
+  higher strike outward.
+- Try the nearest hedge first. If net credit is ₹160 or less, continue to the
+  next farther hedge; this is a retry, not a short-option rejection.
+- Stop at the first hedge with net credit strictly above ₹160 and valid
+  defined-risk spread geometry. Do not continue farther once that pair is found.
+- If the hedge ladder is exhausted, record that short option as exhausted.
+- From the first-valid-hedge candidates across eligible shorts, select the pair
+  with the lowest maximum loss per lot: (spread width - net credit) × lot size.
 - Exact ties are resolved by higher net credit, then short symbol ascending,
   then hedge symbol ascending. This makes identical input snapshots produce
   identical selections.
+- `build_spread_candidates_with_audit()` records the hedge attempts,
+  credit-threshold retries, geometry retries, and per-short outcome. It returns
+  `NO_MARKET_DATA` for empty quote batches, `NO_VALID_SPREAD_PAIR` only after
+  available hedge ladders are exhausted, or `SPREAD_CANDIDATES_FOUND`.
 - `select_best_spread_candidate()` returns a structured
   `BANKNIFTY_SPREAD_PAIR_SELECTED` audit record containing the thresholds,
   selection rule, tie-breakers, ranked valid candidates, selected strikes,
   leg premiums, net credit, spread width, lot size, maximum loss per unit and
   maximum loss per lot, and quote snapshot ID.
-- If no valid pair exists, the selector returns `None`; the caller should log
-  a separate `NO_VALID_SPREAD_PAIR` decision with the session, expiry,
-  direction, quote snapshot ID and candidate rejection counts.
+- If no valid pair exists, the audit builder emits `NO_VALID_SPREAD_PAIR`
+  with aggregate counters and per-short exhaustion details. The caller must add
+  session date, expiry, direction and quote snapshot context to the strategy log.
 
 The audit record is decision evidence, not an execution/fill record. Actual
 entry, exit, cancellation, rejection and P&L events must be logged separately
